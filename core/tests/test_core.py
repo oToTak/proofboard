@@ -52,6 +52,21 @@ class Format(unittest.TestCase):
                 self.assertIn(word, " ".join(core.check(content)))
 
 
+    def test_course_line(self):
+        stop = {"dir": "c", "title": "Тема", "status": "open", "stop": 0}
+        good = {"dirs": [{"key": "c", "name": "Курс", "apart": True, "course": {
+            "groups": ["Розділ"], "here": "a", "warn": [], "dates": [{"date": "2031-02-01", "title": "Залік", "after": "a"}]}}],
+            "people": [], "links": [], "records": [],
+            "cards": [{"id": "a", **stop}, {"id": "b", "dir": "c", "title": "Дія", "status": "open", "at": ["a"]}]}
+        self.assertEqual(core.check(good), [])
+        for spoil in (lambda c: c["cards"][0].update(stop=5), lambda c: c["cards"][1].update(at=["zzz"]),
+                      lambda c: c["cards"][1].pop("at"), lambda c: c["dirs"][0]["course"].update(here="b"),
+                      lambda c: c["dirs"][0].pop("course")):
+            content = copy.deepcopy(good)
+            spoil(content)
+            self.assertNotEqual(core.check(content), [])
+
+
 class Places(unittest.TestCase):
     def test_codes_never_change_and_nothing_jumps(self):
         before, after = demo(), grown()

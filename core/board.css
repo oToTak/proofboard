@@ -70,6 +70,34 @@ path{fill:none;stroke-linejoin:round}
 .node.off{opacity:.28}
 .boxes .node.off{background:#fff;border-color:var(--line)}
 .off .code{background:#7b848e}
+/* ---------- лінія курсу: станції це прозорі рядки на лінії, дії жовті ---------- */
+.boxes .node.stop.stop{background:transparent;border-color:transparent}
+.boxes .node.stop.stop.hot,.boxes .node.stop.stop.near,.boxes .node.stop.stop.picked{border-color:var(--accent)}
+.near .node.stop,.far .node.stop{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:3px;padding:0 8px 0 62px}
+.stop-sub{max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:17px;line-height:22px;color:var(--hint)}
+.stop-sub b{margin-right:8px;padding:0 9px;border-radius:999px;background:var(--fg);color:#fff;font-size:15px}
+.boxes .node.deed.deed{background:var(--now);border-color:var(--now-line)}
+.boxes .node.deed.deed.hot,.boxes .node.deed.deed.near,.boxes .node.deed.deed.picked{border-color:var(--accent)}
+.near .node.deed,.far .node.deed{display:flex;align-items:center;padding:0 10px}
+.boxes .node.deed.off{opacity:.3}
+.course-group{fill:#fff;fill-opacity:.72}
+.course-name{font-size:21px;font-weight:700}
+.tracks path.course{fill:none;stroke-width:13;stroke-linecap:round;stroke-opacity:1}
+.no-near .tracks path.course,.no-tiny .tracks path.course{stroke-opacity:1}
+.tracks path.tie{stroke:var(--now-line);stroke-width:5;stroke-linecap:round}
+.stop-dot{stroke-width:7;fill:#fff}
+.stop-dot[data-s=now]{fill:#ffcf4d}
+.stop-dot[data-s=done]{fill:#3ba562}
+.you{fill:none;stroke:var(--fg);stroke-width:5}
+.plate{fill:#3b434b}
+.plate.past{fill:#7b848e}
+.plate-text{fill:#fff;font-size:17px;font-weight:600}
+.course-group.off,.course-name.off,.plate.off,.plate-text.off,.stop-dot.off,.tracks path.course.off{opacity:.3}
+.stop-dot.soft{opacity:.65}
+.course-sum{position:absolute;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:19px;line-height:24px;color:var(--hint);pointer-events:none}
+.course-sum.off{opacity:.3}
+.course-sum b{margin-left:14px;color:#b3261e}
+.no-tiny .course-sum{opacity:0}
 /* наведена, пов'язана, відкрита: той самий контур картки, лише синій і товщий назовні */
 .boxes .hot,.boxes .near,.boxes .picked{border-color:var(--accent)!important}
 .boxes .node.hot,.boxes .node.near{box-shadow:0 0 0 2px var(--accent)}

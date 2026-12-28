@@ -4,7 +4,7 @@
    Дошка сама нікуди не ходить і нічого не зберігає. Людські тексти вставляються лише як текст (textContent), розмітку з них
    виконати не можна. */
 const Board = (() => {
-const {DIRS, DIR, layout, texted, chains, strong, hit, W, H, AVE, TIP, THICK, REC_H, SIDE_W, HEAD, BAND} = BoardMap;
+const {DIRS, DIR, layout, texted, chains, strong, hit, W, H, AVE, TIP, THICK, REC_H, SIDE_W, HEAD, BAND, RING_R} = BoardMap;
 
 // Усі слова дошки. Сторінка міняє будь-які з них: options.texts
 const many = (n, one, few, lot) =>
@@ -22,6 +22,8 @@ const TEXTS = {
   inbox: "Нерозібрані", inboxEmpty: "Усе розібрано. Сюди лягають звіти, для яких не знайшлось картки.",
   whichCard: "До якої картки цей звіт?", willClose: "Обрана картка стане виконаною.", search: "Пошук картки", noCard: "Такої картки нема.", here: "зараз тут",
   failed: "Не вийшло. Спробуй ще раз.",
+  course: {done: "знаєш", now: "розібрати", open: "попереду"}, youAreHere: "ти тут", courseWarn: "У файлі курсу помилка",
+  topics: "Теми", deeds: "Що зробити",
 };
 
 /* ================= МАЛЮВАННЯ ================= */
@@ -297,6 +299,8 @@ function readCard(c) {
     const other = cardOf(l.a === c.id ? l.b : l.a);
     if (other) rows[l.t !== "d" ? l.t : l.a === c.id ? "in" : "out"].push(other);
   }
+  const tied = c.at ? [TEXTS.topics, c.at.map(cardOf).filter(Boolean)] : c.stop !== undefined ? [TEXTS.deeds, data.cards.filter(q => (q.at || []).includes(c.id))] : null;
+  if (tied && tied[1].length) out.push(el("h3", "", tied[0]), ...tied[1].map(taskLink));
   if (c.place) out.push(rich("p", "place", "📍 " + c.place));
   if ((c.reports || []).length) out.push(el("h3", "", TEXTS.reports), ...c.reports.map(reportBox));
   for (const [k, title] of [["in", TEXTS.before], ["out", TEXTS.after], ["s", TEXTS.tied], ["w", TEXTS.loose]])
@@ -430,6 +434,7 @@ function focusOf(byId) {
     const touches = l => l.a === card || l.b === card, look = byId.get(card).look || [];
     up(card, 2);
     for (const l of data.links) if (touches(l)) { up(l.a, 2); up(l.b, 2); }
+    for (const q of data.cards) for (const id of q.at || []) if (q.id === card || id === card) { up(q.id, 2); up(id, 2); }  // курс: тема та її дії
     return {cards, link: l => touches(l) ? 2 : 0, rec: r => look.includes(r.id) || page.rec === r.id, slip: () => false};
   }
   const chainOf = new Map();
@@ -629,17 +634,22 @@ function render(scroll) {
   for (const c of data.cards) {
     const p = current.pos.get(c.id);
     if (!p) continue;
-    const e = piece(nodes, c.id, "node"), who = stateOf(c) === "now" && c.who != null, low = current.low.has(c.id);
+    const kind = c.stop !== undefined ? " stop" : c.at ? " deed" : "";
+    const e = piece(nodes, c.id, "node"), who = !kind && stateOf(c) === "now" && c.who != null, low = current.low.has(c.id);
     e.box.dataset.s = stateOf(c);
     e.box.dataset.tone = c.tone || "";
-    refill(e.near, codeTab(c, way.get(c.id)), fit("title", c.title, W - 18 - (who && low ? 22 : 0), H - 28, 600, [19, 17], 1.06));
-    refill(e.far, fit("big", c.title, W - 14, who ? H - 20 : H - 8, 600, [26, 23, 20.5], 1.04));  // під аватаркою назва сідає нижче
+    if (kind) courseNode(e, c, p, kind);
+    else {
+      refill(e.near, codeTab(c, way.get(c.id)), fit("title", c.title, W - 18 - (who && low ? 22 : 0), H - 28, 600, [19, 17], 1.06));
+      refill(e.far, fit("big", c.title, W - 14, who ? H - 20 : H - 8, 600, [26, 23, 20.5], 1.04));  // під аватаркою назва сідає нижче
+    }
     if (e.face) e.face.remove();
     e.face = null;
     if (who) { e.face = el("div"); e.face.append(faceOf(c.who)); planes.faces.append(e.face); }
-    place(e, "node" + [" off", " soft", ""][level(c.id)] + (chosen === c.id ? " picked" : chosen && level(c.id) ? " near" : "")
-      + (low ? " low" : "") + (who ? " busy" : ""), {...p, w: W, h: H});
+    place(e, "node" + kind + [" off", " soft", ""][level(c.id)] + (chosen === c.id ? " picked" : chosen && level(c.id) ? " near" : "")
+      + (low ? " low" : "") + (who ? " busy" : ""), {w: W, h: H, ...p});
   }
+  drawCourses(focus, level);
   drawArchives(focus);
   drawInbox(focus);
   bar();
@@ -649,6 +659,66 @@ function render(scroll) {
   hot = [];
   hover();
   drawPanel(scroll);
+}
+
+/* ---------- ЛІНІЯ КУРСУ: станції й дії це звичайні картки (їх відкривають і наводять так само), решта тут ---------- */
+function courseNode(e, c, p, kind) {
+  if (kind === " deed") {
+    refill(e.near, fit("title", c.title, p.w - 22, p.h - 14, 600, [19, 17, 15], 1.14));
+    refill(e.far, fit("big", c.title, p.w - 18, p.h - 8, 600, [23, 20, 17], 1.08));
+    return;
+  }
+  const sub = el("div", "stop-sub"), here = DIR.get(c.dir).course.here === c.id;
+  if (here) sub.append(el("b", "", TEXTS.youAreHere));
+  sub.append(c.sub || "");
+  refill(e.near, fit("title", c.title, p.w - 72, 52, 600, [23, 21, 18], 1.1), sub);
+  refill(e.far, fit("big", c.title, p.w - 72, p.h - 6, 600, [29, 26, 22], 1.06));
+}
+let courseBits = [];
+function drawCourses(focus, level) {
+  for (const e of courseBits) e.remove();
+  courseBits = [];
+  const today = new Date().toLocaleDateString("sv"), keep = e => (courseBits.push(e), e);  // sv: РРРР-ММ-ДД за годинником того, хто дивиться
+  for (const a of current.areas) {
+    const q = a.course;
+    if (!q) continue;
+    const k = a.dir.key, color = a.dir.color, dim = id => [" off", " soft", ""][level(id)];
+    const faded = focus && filter.dir !== k && ![...a.pos.keys()].some(level) ? " off" : "";
+    const stations = data.cards.filter(c => c.dir === k && c.stop !== undefined);
+    layerNow = planes.ground;
+    for (const g of q.groups) {
+      keep(shape("rect", "course-group" + faded, {x: g.x, y: g.y, width: g.w, height: g.h, rx: 16}));
+      const name = keep(shape("text", "course-name" + faded, {x: g.x + BoardMap.TEXT_X, y: g.y + 32}));
+      name.textContent = g.name;
+      name.style.fill = color;
+    }
+    layerNow = planes.tracks;
+    if (q.line.length > 1) keep(shape("path", "course" + faded, {d: bend(q.line, () => 16, true), style: "stroke:" + color}));
+    for (const t of q.ties) keep(shape("path", "tie" + dim(t.id), {d: bend(t.points, () => 8, true)}));
+    for (const s of q.stops) {
+      const c = cardOf(s.id);
+      if (a.dir.course.here === s.id) keep(shape("circle", "you", {cx: s.x, cy: s.y, r: RING_R + 9}));
+      keep(shape("circle", "stop-dot" + dim(s.id), {cx: s.x, cy: s.y, r: RING_R, "data-s": c.status, style: "stroke:" + color}));
+    }
+    for (const t of q.plates) {
+      const [, m, d] = t.date.split("-");
+      keep(shape("rect", "plate" + (t.date < today ? " past" : "") + faded, {x: t.x, y: t.y, width: t.w, height: t.h, rx: 9}));
+      const text = keep(shape("text", "plate-text" + faded, {x: t.x + 12, y: t.y + t.h / 2 + 6}));
+      let words = `${d}.${m} ${t.title}`;
+      if (wideOf(words, 600) * 17 > t.w - 22) { while (words.length && wideOf(words + "…", 600) * 17 > t.w - 22) words = words.slice(0, -1); words += "…"; }
+      text.textContent = words;
+    }
+    const count = s => stations.filter(c => c.status === s).length, sum = keep(el("div", "course-sum" + faded));
+    sum.append(["done", "now", "open"].map(s => TEXTS.course[s] + " " + count(s)).join(" · "));
+    const warn = a.dir.course.warn || [];
+    if (warn.length) {
+      const bad = el("b", "", `⚠ ${TEXTS.courseWarn}: ${warn[0]}` + (warn.length > 1 ? ` (+${warn.length - 1})` : ""));
+      bad.title = warn.join("\n");
+      sum.append(bad);
+    }
+    put(sum, q.head);
+    planes.heads.append(sum);
+  }
 }
 
 // рамки трьох блоків (архів, місто, окремі напрямки) з назвами; лише коли сторінка дала назви (options.zones)
@@ -946,7 +1016,7 @@ function targetAt(cx, cy) {
   const area = () => regions().find(q => q.rects.some(r => hit(r, p)));
   const toArea = a => ({do: "dir", id: a.key, at: p, rects: a.rects}), toZone = () => ({do: "zone", id: zone.key, to: seen, rects: []});
   if (near()) {
-    for (const [id, q] of current.pos) { const r = {x: q.x, y: q.y, w: W, h: H}; if (hit(r, p)) return {do: "card", id, rects: [r]}; }
+    for (const [id, q] of current.pos) { const r = {x: q.x, y: q.y, w: q.w || W, h: q.h || H}; if (hit(r, p)) return {do: "card", id, rects: [r]}; }
     for (const [id, r] of current.recs) if (hit(r, p)) return {do: "rec", id, rects: [r]};
     for (const [id, r] of current.inbox ? current.inbox.slips : []) if (hit(r, p)) return {do: "slip", id, rects: [r]};
     for (const a of current.areas) if ((a.dir.ideas || []).length && hit(a.list, p)) return {do: "ideas", id: a.dir.key, rects: [a.list]};

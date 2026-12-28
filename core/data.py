@@ -34,7 +34,13 @@ DIR = shape("key name", key=KEY, name=NAME, color={"type": "string", "pattern": 
             side={"type": "string", "enum": ["top", "bottom", "left", "right", "centre"]}, place={"type": "integer", "minimum": 0},
             cols={"type": "integer", "minimum": 1}, spine={"type": "string", "enum": ["east", "west"]},
             apart={"type": "boolean", "description": "не частина міста: стоїть окремим блоком праворуч, без ліній і місця в SEATS"},
-            block={**KEY, "description": "для apart: у якій рамці стоїть; назву рамці дає сторінка (options.zones)"})
+            block={**KEY, "description": "для apart: у якій рамці стоїть; назву рамці дає сторінка (options.zones)"},
+            course={"type": "object", "description": "для apart: картки стоять не сіткою, а лінією курсу (README.md, «Лінія курсу»)",
+                    "additionalProperties": False, "required": ["groups"], "properties": {
+                        "groups": TEXTS, "warn": TEXTS, "here": {"type": ["string", "null"]},
+                        "dates": {"type": "array", "items": {
+                            "type": "object", "additionalProperties": False, "required": ["date", "title"],
+                            "properties": {"date": TEXT, "title": NAME, "after": {"type": ["string", "null"]}}}}}})
 PERSON = shape("id name", id={"type": ["integer", "string"]}, name=NAME, photo={"type": "string", "description": "адреса фото"})
 CARD = shape("id dir title status", id=ID, dir=KEY, title=NAME,
              status={"type": "string", "enum": ["open", "now", "done"], "description": "біла, жовта, зелена"}, who=WHO,
@@ -46,6 +52,9 @@ CARD = shape("id dir title status", id=ID, dir=KEY, title=NAME,
              code={"type": "string", "description": "свій код замість «Сю 2.1»"}, when=WHEN,
              says={"type": "string", "description": "свої слова про стан цієї картки замість texts.states"},
              tone={"type": "string", "enum": ["", "bad"], "description": "bad: картка червона, щось не гаразд"},
+             stop={"type": "integer", "minimum": 0, "description": "станція курсу: номер розділу в course.groups"},
+             sub={"type": "string", "description": "рядок під назвою станції"},
+             at={"type": "array", "items": ID, "description": "дія курсу: станції, від яких вона відходить (може жодної)"},
              reports={"type": "array", "items": REPORT})
 LINK = shape("a b t", a=ID, b=ID, t={"type": "string", "enum": ["d", "s", "w"],
              "description": "d: a чекає на b; s: сильний зв'язок без порядку; w: слабкий"})
@@ -119,8 +128,20 @@ def check(content: dict) -> list[str]:
     def lost(where: str, kind: str, *wanted) -> None:
         out.extend(f"{where}: «{i}» нема серед {kind}" for i in wanted if i is not None and i not in known[kind])
 
+    courses = {d["key"]: d for d in content["dirs"] if "course" in d}
+    stops = {(c["dir"], c["id"]) for c in content["cards"] if "stop" in c}
+    for key, d in courses.items():
+        if not d.get("apart"):
+            out.append(f"напрямок {key}: course буває лише в apart")
+        marked = [d["course"].get("here"), *(q.get("after") for q in d["course"].get("dates", ()))]
+        out += [f"напрямок {key}: «{i}» нема серед станцій" for i in marked if i is not None and (key, i) not in stops]
     for c in content["cards"]:
         where = f"картка {c['id']}"
+        if ("stop" in c or "at" in c) != (c["dir"] in courses) or "stop" in c and "at" in c:
+            out.append(f"{where}: у курсі картка це або станція (stop), або дія (at), поза курсом жодна")
+        elif "stop" in c and c["stop"] >= len(courses[c["dir"]]["course"]["groups"]):
+            out.append(f"{where}: розділу {c['stop']} нема")
+        out += [f"{where}: «{i}» нема серед станцій" for i in c.get("at", ()) if (c["dir"], i) not in stops]
         lost(where, "dirs", c["dir"])
         lost(where, "people", c.get("who"), *(r.get("who") for r in c.get("reports", ())))
         lost(where, "records", c.get("record"), *c.get("look", ()))

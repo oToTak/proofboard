@@ -90,14 +90,90 @@ function streetsFor(cells) {
   return {box, axis, gate, width, height: Math.max(...list.map(b => b.y + b.h))};
 }
 
-// окремі напрямки: не частина міста, без ліній і журналу. Стовпчиками праворуч від from, картки рядами за порядком у даних.
-// Блок (dir.block, типово "apart") має свою рамку й починає свій стовпчик
+/* ---------- ЛІНІЯ КУРСУ (dir.course): одна лінія, станції згори вниз за порядком даних, дії відгалужуються праворуч, дати
+   табличками. Довга лінія переходить у наступний стовпчик. Від екрана нічого не залежить: на телефоні та сама ---------- */
+// ширина стовпчика, проміжок, де лінія, звідки текст і його ширина; висоти рядків; з якої довжини ділимо на стовпчики
+const COL = 430, CGAP = 40, LINE_X = 30, TEXT_X = 66, TEXT_W = 350, RING_R = 17;
+const COURSE_HEAD = 132, GROUP_H = 54, STOP_H = 96, DEED_H = 112, PLATE_H = 46, LONG = 1500;
+// найнижчі стовпчики, у які шматки лягають за порядком, не більш як count стовпчиків
+function columns(units, count) {
+  const tall = u => u.reduce((n, q) => n + q.h, 0);
+  const pack = limit => units.reduce((out, u) => {
+    const last = out[out.length - 1];
+    if (last && last.h + tall(u) <= limit) { last.units.push(u); last.h += tall(u); } else out.push({units: [u], h: tall(u)});
+    return out;
+  }, []);
+  let lo = Math.max(0, ...units.map(tall)), hi = units.reduce((n, u) => n + tall(u), 0);
+  while (lo < hi) { const m = lo + hi >> 1; if (pack(m).length > count) lo = m + 1; else hi = m; }
+  return pack(lo);
+}
+function courseArea(d, data, x, y) {
+  const course = d.course, own = data.cards.filter(c => c.dir === d.key), stations = own.filter(c => c.stop !== undefined);
+  const order = new Map(course.groups.flatMap((_, g) => stations.filter(c => c.stop === g)).map((c, i) => [c.id, i]));
+  const deeds = own.filter(c => c.at).map((c, n) => ({t: "deed", id: c.id, h: DEED_H, n, at: c.at.filter(id => order.has(id))}));
+  const plate = q => ({t: "plate", h: PLATE_H, date: q.date, title: q.title});
+  const after = id => [...(course.dates || []).filter(q => (q.after || null) === id).map(plate),
+    ...deeds.filter(q => (q.at.length ? q.at.reduce((a, b) => order.get(b) > order.get(a) ? b : a) : null) === id)];
+  // дія стоїть раз: під останньою зі своїх тем. Дати й дії без теми згори
+  const units = [after(null), ...course.groups.map((name, g) => {
+    const rows = stations.filter(c => c.stop === g).flatMap(c => [{t: "stop", id: c.id, h: STOP_H}, ...after(c.id)]);
+    return rows.length ? [{t: "group", h: GROUP_H, name}, ...rows] : [];
+  })].filter(u => u.length);
+  const cols = columns(units, Math.max(1, Math.ceil(units.flat().reduce((n, q) => n + q.h, 0) / LONG)));
+
+  const pos = new Map(), stops = new Map(), groups = [], plates = [], ties = [], line = [];
+  cols.forEach((col, i) => {
+    const cx = x + PAD + i * (COL + CGAP), here = [];
+    let cy = y + COURSE_HEAD;
+    for (const unit of col.units) for (const q of unit) {
+      if (q.t === "group") groups.push({name: q.name, x: cx, y: cy + 6, w: COL, h: unit.reduce((n, p) => n + p.h, 0) - 8});
+      else if (q.t === "plate") plates.push({x: cx + TEXT_X, y: cy + 5, w: TEXT_W, h: q.h - 10, date: q.date, title: q.title});
+      else if (q.t === "stop") {
+        const s = {id: q.id, x: cx + LINE_X, y: cy + q.h / 2, col: i};
+        stops.set(q.id, s); here.push(s);
+        pos.set(q.id, {x: cx + 4, y: cy + 4, w: COL - 8, h: q.h - 8, r: 0});
+      } else {
+        const p = {x: cx + TEXT_X, y: cy + 7, w: TEXT_W, h: q.h - 14, r: 0};
+        pos.set(q.id, p);
+        for (const id of q.at) {  // жовта гілка від кожної своєї станції; з чужого стовпчика лише пеньок
+          const s = stops.get(id), rail = s.x + 24 + 5 * (q.n % 3), from = [s.x + RING_R, s.y], end = p.y + p.h / 2;
+          ties.push({id: q.id, points: s.col === i ? [from, [rail, s.y], [rail, end], [p.x, end]] : [from, [s.x + 30, s.y]]});
+        }
+      }
+      cy += q.h;
+    }
+    if (!here.length) return;
+    const first = here[0], bottom = cy + 4, top = y + COURSE_HEAD - 8;
+    if (line.length) {  // з низу попереднього стовпчика проміжком угору
+      const last = line[line.length - 1], gap = cx - CGAP / 2, low = line.low;
+      line.push([last[0], low], [gap, low], [gap, top], [first.x, top]);
+    }
+    line.push([first.x, first.y], [first.x, here[here.length - 1].y]);
+    line.low = bottom;
+  });
+  const w = Math.max(1, cols.length) * (COL + CGAP) - CGAP + 2 * PAD;   // порожній (зламаний) файл теж видно
+  const h = COURSE_HEAD + Math.max(STOP_H, ...cols.map(c => c.h)) + 24;
+  return {dir: d, box: {key: d.key, x, y, w, h, ox: x + PAD, oy: y + TITLE, spine: x + PAD / 2}, cells: new Map(), pos, rect: {x, y, w, h}, arch: null,
+    label: {x: x + PAD, y, w: w - PAD - 12, h: TITLE - 18}, list: {x: x + PAD, y: y + h - 6, w: w - PAD, h: 0},
+    course: {line: tidy([...line]), stops: [...stops.values()], groups, plates, ties, head: {x: x + PAD, y: y + TITLE - 4, w: w - 2 * PAD}}};
+}
+
+// окремі напрямки: не частина міста, без ліній і журналу. Стовпчиками праворуч від from, картки рядами за порядком у даних
+// (курс своєю лінією). Блок (dir.block, типово "apart") має свою рамку й починає свій стовпчик
 const blockOf = d => d.block || "apart";
 function apartAreas(data, from, top, high) {
   const out = [], apart = DIRS.filter(q => q.apart), blocks = [...new Set(apart.map(blockOf))];
   let x = from, y = top, wide = 0, block = blocks[0];
   for (const d of blocks.flatMap(b => apart.filter(q => blockOf(q) === b))) {
     if (blockOf(d) !== block) { x += wide + APART; y = top; wide = 0; block = blockOf(d); }
+    if (d.course) {
+      let a = courseArea(d, data, x, y);
+      if (y > top && y + a.rect.h > top + high) { x += wide + GAP; y = top; wide = 0; a = courseArea(d, data, x, y); }
+      out.push(a);
+      y += a.rect.h + GAP;
+      wide = Math.max(wide, a.rect.w);
+      continue;
+    }
     const own = data.cards.filter(c => c.dir === d.key), cols = Math.max(2, Math.min(4, Math.ceil(Math.sqrt(own.length))));
     const w = cols * SX - GX + 2 * PAD, h = TITLE + Math.max(1, Math.ceil(own.length / cols)) * SY + 6;
     if (y > top && y + h > top + high) { x += wide + GAP; y = top; wide = 0; }
@@ -686,6 +762,6 @@ function use(dirs, start) {
   }
   return fresh;
 }
-return {DIRS, DIR, use, layout, texted, chains, strong, tangle, enters, hit, faceAt, cellKey, W, H, AVE, TIP, THICK, REC_H, SIDE_W, HEAD, BAND};
+return {DIRS, DIR, use, layout, texted, chains, strong, tangle, enters, hit, faceAt, cellKey, W, H, AVE, TIP, THICK, REC_H, SIDE_W, HEAD, BAND, RING_R, TEXT_X};
 })();
 if (typeof module !== "undefined") module.exports = BoardMap;
