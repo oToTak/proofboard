@@ -933,8 +933,18 @@ function zoomAt(x, y, times, x2 = x, y2 = y, how) {
 /* ---------- ОДНЕ ПРАВИЛО КЛІКУ. targetAt каже, що зробить клік у цій точці; тим самим користується підсвітка.
    Картку не прочитати (k < READ): клік на напрямку чи його архіві наближає. Читається: клік на картці відкриває її.
    Порожнє місце і Esc: крок назад (закрити панель; здалеку зняти фільтр; уся дошка) ---------- */
+// блок у рамці: від її верху до найнижчого, що в ньому є, тож порожній низ рамки не дрібнить картки
+function zoneView(z) {
+  const f = frame(), inside = regions().flatMap(a => a.rects).filter(r => hit(z, {x: r.x + r.w / 2, y: r.y + r.h / 2, w: 0, h: 0}));
+  const b = around([{x: z.x, y: z.y, w: z.w, h: 0}, ...inside]), h = Math.min(b.h + 24, z.h), k = Math.min(f.w / b.w, f.h / h, 1.25);
+  return {k, x: f.x + f.w / 2 - k * (b.x + b.w / 2), y: f.y + f.h / 2 - k * (b.y + h / 2), whole: false};
+}
+const there = v => Math.abs(v.k - view.k) < v.k * .03 && Math.abs(v.x - view.x) < 8 && Math.abs(v.y - view.y) < 8;  // уже тут стоїмо
 function targetAt(cx, cy) {
   const p = {x: (cx - view.x) / view.k, y: (cy - view.y) / view.k, w: 0, h: 0};
+  const zone = zonesShown().find(z => hit(z, p)), seen = zone && zoneView(zone);
+  const area = () => regions().find(q => q.rects.some(r => hit(r, p)));
+  const toArea = a => ({do: "dir", id: a.key, at: p, rects: a.rects}), toZone = () => ({do: "zone", id: zone.key, to: seen, rects: []});
   if (near()) {
     for (const [id, q] of current.pos) { const r = {x: q.x, y: q.y, w: W, h: H}; if (hit(r, p)) return {do: "card", id, rects: [r]}; }
     for (const [id, r] of current.recs) if (hit(r, p)) return {do: "rec", id, rects: [r]};
@@ -944,9 +954,16 @@ function targetAt(cx, cy) {
       const r = e.querySelector(".add") && e.getBoundingClientRect();
       if (r && cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom) return {do: "add", id, rects: []};
     }
+    if (!page) {  // порожнє місце площі чи блоку: стати по центру; уже там: крок назад
+      const a = area(), to = a && dirView(a.key, p);
+      if (a && !there(to)) return toArea(a);
+      if (!a && zone && !there(seen)) return toZone();
+    }
   } else {
-    const a = regions().find(q => q.rects.some(r => hit(r, p)));
-    if (a) return {do: "dir", id: a.key, at: p, rects: a.rects};
+    if (zone && view.k < seen.k * .85) return toZone();  // блок ще дрібний: спершу він цілком, тоді його площі
+    const a = area();
+    if (a) return toArea(a);
+    if (zone && !there(seen) && !filter.dir && filter.person === null) return toZone();
   }
   return {do: "back", rects: []};
 }
@@ -954,6 +971,7 @@ function act(t) {
   if (flying) return;
   if (KINDS[t.do]) { opened = performance.now(); open({[t.do]: t.id}); }
   else if (t.do === "dir") move(dirView(t.id, t.at), "fly");
+  else if (t.do === "zone") move(t.to, "fly");
   else if (t.do === "add") { opened = performance.now(); options.add.run(DIR.get(t.id)); }
   else if (page) close();
   else if (!near() && (filter.dir || filter.person !== null)) choose({});
@@ -961,6 +979,7 @@ function act(t) {
 }
 // підсвічується саме те, на що подіє клік: власний контур картки, рамка напрямку з архівом
 function shapesOf(t) {
+  if (t.do === "zone") return zones.has(t.id) ? [zones.get(t.id).rect] : [];
   if (t.do === "dir") return t.id === "-inbox" ? [tray.box] : [grounds.get(t.id), ...(boxes.has(t.id) ? [boxes.get(t.id).box] : [])];
   if (t.do === "ideas") return [ideas.get(t.id)];
   const map = {card: nodes, rec: notes, slip: slipNodes}[t.do];

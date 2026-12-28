@@ -143,6 +143,12 @@ function compose(next) {
         text: [i.note, i.last && "Востаннє: " + when(i.last), "Дані за " + when(report.at)].filter(Boolean).join("\n\n")});
     }
   }
+  const missed = next.missed || [];
+  if (missed.length) {  // те, що сесії не записали самі: видно, що щось пішло не так
+    area("s-missed", "state", "Не записалось", "#8a4b0f", "Нз");
+    card("s-missed-card", "s-missed", {title: "Закрито кнопкою за тиждень: " + missed.length, code: String(missed.length), status: "open",
+      says: "сесії не записали", text: missed.map(m => when(m.at) + " · " + m.project + ": " + m.text).join("\n\n")});
+  }
   const list = next.watch || [];
   if (list.length) area("w-list", "watch", "Подивитись", "#7a1045", "Дв");
   // спершу те, про що ще не сказано, новіші поради вгорі

@@ -313,6 +313,18 @@ class Unclear(ValueError):
     pass
 
 
+MISSED = "вже було зроблено (не записалось)"  # власник закриває сам те, що мала закрити сесія
+
+
+def missed(db: sqlite3.Connection, days: int = 7) -> list[dict]:
+    """Картки, закриті кнопкою «Вже виконано» за останні дні (скасовані не рахуються), новіші перші."""
+    since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)).isoformat(timespec="seconds")
+    rows = db.execute("SELECT c.id AS card, c.project, c.text, e.at FROM events e JOIN cards c ON c.id = e.card"
+                      " WHERE e.answer = ? AND c.answer = e.answer AND c.state = 'done' AND e.undone = 0 AND e.at >= ?"
+                      " ORDER BY e.id DESC", (MISSED, since))
+    return [dict(r) for r in rows]
+
+
 def parse_date(text: str, today: dt.date) -> str:
     word = text.casefold().strip(" .")
     if word == "завтра":
@@ -344,6 +356,8 @@ def parse_answer(card: sqlite3.Row, rest: str, today: dt.date) -> tuple[str, str
     note = f": {tail}" if tail else ""
     if head == "готово":
         return "done", "готово" + note, ""
+    if head == "вже":
+        return "done", MISSED, ""
     if head == "свій":
         if not tail:
             raise Unclear("після «свій:» напиши відповідь")

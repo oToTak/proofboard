@@ -6,7 +6,7 @@ body{margin:0;background:var(--page);color:var(--fg);font:16px/1.38 system-ui,-a
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%;touch-action:manipulation}
 #map{position:fixed;left:0;top:0;right:0;bottom:0;overflow:hidden;-webkit-touch-callout:none;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
 #map[data-do=card],#map[data-do=rec],#map[data-do=slip],#map[data-do=ideas]{cursor:pointer}
-#map[data-do=dir]{cursor:zoom-in}
+#map[data-do=dir],#map[data-do=zone]{cursor:zoom-in}
 #map.drag{cursor:grabbing}
 /* ---------- полотно: шари однаково розставлені, з відстанню міняється лише прозорість шару ---------- */
 #world,.plane{position:absolute;left:0;top:0}
@@ -24,6 +24,7 @@ svg.plane{overflow:visible;pointer-events:none}
 .no-tiny .cards{opacity:.5}
 .no-tiny .faces{opacity:0}
 .zone{fill:#f7f8f8;stroke:#b8bfc6;stroke-width:5}
+.zone.hot{stroke:var(--accent)}
 .zone-name{position:absolute;left:0;top:0;transform-origin:0 0;white-space:nowrap;font-size:32px;line-height:1.15;font-weight:700;color:var(--hint)}
 .area{fill:var(--own8);stroke:var(--own20);stroke-width:4;transition:stroke .15s,fill .2s}
 .area.deep{fill:var(--own20)}

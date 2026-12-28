@@ -64,6 +64,14 @@ class Map(unittest.TestCase):
         self.assertEqual({d["name"]: d["key"] for d in page["dirs"]}, empty)
         self.assertEqual([c["dir"] for c in page["cards"] if c["title"] == "перша задача"], [empty["порожній"]])
 
+    def test_closing_what_the_session_forgot_is_marked(self):
+        self.assertIn({"text": "Вже виконано", "say": "вже"}, self.page()["buttons"]["1"])  # і на питанні з варіантами
+        board.reply(self.db, "1 вже", TODAY)
+        self.assertEqual(self.cards()["1"]["status"], "done")
+        self.assertEqual([(m["card"], m["project"]) for m in board.missed(self.db)], [(1, "demo")])
+        board.reply(self.db, "1 назад", TODAY)
+        self.assertEqual(board.missed(self.db), [])
+
     def test_entry_card_says_whether_it_is_there(self):
         now = dt.datetime(2030, 5, 10, 12, 0, tzinfo=dt.timezone.utc)
         self.assertEqual(web.entry.status(self.db, now), {"host": "", "seen": "", "asked": False})
@@ -177,7 +185,7 @@ class Map(unittest.TestCase):
 
     def test_buttons_are_bot_answers(self):
         say = lambda n: [b["say"] for b in self.page()["buttons"][n]]
-        self.assertEqual(say("1"), ["1", "2", "пізніше завтра", "відмова", "свій"])
+        self.assertEqual(say("1"), ["1", "2", "пізніше завтра", "відмова", "вже", "свій"])
         self.assertEqual(say("2")[0], "готово")
         for n, buttons in self.page()["buttons"].items():
             for b in buttons:
@@ -321,7 +329,7 @@ class Door(unittest.TestCase):
         self.assertEqual((card["status"], card["part"], card["title"][-1]), ("open", "задача", "…"))
         self.assertIn("і другий рядок", card["text"])
         self.assertEqual([(a["kind"], a["text"]) for a in board.entry.asks(db, 0)], [("задача", "порожній")])
-        self.assertEqual([b["say"] for b in got["page"]["buttons"]["2"]], ["готово", "відмова"])
+        self.assertEqual([b["say"] for b in got["page"]["buttons"]["2"]], ["готово", "відмова", "вже"])
         # сесії проєкту вона видна зі своїм ключем, власнику окремо від того, що чекає на нього
         self.assertEqual(board.unclosed(db, "порожній"),
                          [{"id": 2, "project": "порожній", "key": "задача-2", "kind": "задача", "text": " ".join(long.split()), "state": "open"}])

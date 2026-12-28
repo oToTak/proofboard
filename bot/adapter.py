@@ -182,6 +182,7 @@ def buttons(card: sqlite3.Row) -> list[dict]:
     back = [{"text": "Назад", "say": "назад"}] if card["state"] != "open" else []
     if card["state"] in CLOSED:
         return back
+    back = [{"text": "Вже виконано", "say": "вже"}, *back]  # зроблено, а картка висить: сесія не записала
     if card["kind"] == board.TASK:  # власна задача: її роблять сесії, тут лише прибрати чи закрити самому
         return [{"text": "Зроблено", "say": "готово"}, {"text": "Не треба", "say": "відмова"}, *back]
     if options := json.loads(card["options"] or "[]"):
