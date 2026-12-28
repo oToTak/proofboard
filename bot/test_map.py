@@ -256,6 +256,18 @@ class Door(unittest.TestCase):
         self.assertEqual((got["collector"], got["refreshed"]["id"], got["refreshed"]["text"]), (True, first["ask"], "нових 2"))
         self.assertGreater(post()["ask"], first["ask"])
 
+    def test_health_from_two_machines(self):
+        data = lambda: json.loads(self.ask(path="/board.json")[1])
+        self.assertEqual(data()["health"], {})
+        db = board.connect(self.home / "board.db")
+        self.addCleanup(db.close)
+        self.assertTrue(board.entry.health(db, "pc", {"не": "масив"}))
+        self.assertEqual(board.entry.health(db, "pc", [{"name": "збір", "state": "ok", "last": "2030-05-01T10:00:00+00:00"}]), "")
+        self.assertEqual(board.entry.health(db, "london", [{"name": "бот", "state": "щось", "note": "x" * 500}]), "")
+        got = data()["health"]
+        self.assertEqual(sorted(got), ["london", "pc"])
+        self.assertEqual((got["london"]["items"][0]["state"], len(got["london"]["items"][0]["note"])), ("bad", 120))
+
     def test_task_from_the_page_field(self):
         post = lambda project, own: json.loads(self.ask("POST", data={"id": project, "a": "task", "own": own})[1])
         db = board.connect(self.home / "board.db")

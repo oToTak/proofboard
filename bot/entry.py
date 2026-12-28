@@ -4,6 +4,7 @@
 asks, alive, take, said, refreshed. Кнопка входу вмикається ключем "entry" (напис на ній) в config.json.
 Запити зі сторінки: "задача" (текст: проєкт, щоб збиралка одразу віддала її сесіям) і "оновити" (зібрати все зараз;
 виконує збиралка на ПК, а коли ПК мовчить, на сервері, і звітує командою refreshed).
+Команда health приймає від тієї ж збиралки стан служб і задач машини для кнопки «Стан».
 """
 
 from __future__ import annotations
@@ -102,6 +103,25 @@ def refreshed(db: sqlite3.Connection, n: int, text: str, now: dt.datetime | None
 def last_refresh(db: sqlite3.Connection) -> dict | None:
     row = db.execute("SELECT v FROM kv WHERE k='refreshed'").fetchone()
     return json.loads(row["v"]) if row else None
+
+
+def health(db: sqlite3.Connection, host: str, items, now: dt.datetime | None = None) -> str:
+    """Стан служб і задач однієї машини (замінює попередній). Повертає, що не так із даними, або ''."""
+    if not isinstance(items, list) or not all(isinstance(i, dict) and i.get("name") for i in items):
+        return "чекаю JSON-масив об'єктів із name"
+    clean = [{"name": str(i["name"])[:80], "state": i["state"] if i.get("state") in ("ok", "bad", "off") else "bad",
+              "note": str(i.get("note") or "")[:120], "last": str(i.get("last") or "")[:40]} for i in items[:60]]
+    with db:
+        db.execute("BEGIN IMMEDIATE")  # комп і сервер пишуть незалежно
+        seen = last_health(db)
+        seen[host] = {"at": (now or _now()).isoformat(timespec="seconds"), "items": clean}
+        db.execute("INSERT OR REPLACE INTO kv VALUES('health', ?)", (json.dumps(seen, ensure_ascii=False),))
+    return ""
+
+
+def last_health(db: sqlite3.Connection) -> dict:
+    row = db.execute("SELECT v FROM kv WHERE k='health'").fetchone()
+    return json.loads(row["v"]) if row else {}
 
 
 def message(db: sqlite3.Connection, label: str, text: str, now: dt.datetime | None = None) -> str:

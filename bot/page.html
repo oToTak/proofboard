@@ -14,7 +14,24 @@ border-radius:12px;background:#22272c;color:#fff;font-size:16px;line-height:1.35
 #said button{flex:none;padding:8px 12px;border-radius:9px;background:#fff;color:#14171a;font-weight:600}
 #tools{gap:8px;flex-wrap:wrap}
 #tools button{white-space:nowrap;padding:0 14px}
-@media (max-width:600px){#tools .word{display:none}}  /* на телефоні лишається сам значок */
+@media (max-width:600px){#tools .word{display:none}#tools{gap:6px}#tools button{padding:0 11px}}  /* на телефоні лишається сам значок */
+#tools .dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#2e9e4f}
+#tools .broken{color:#b3261e}
+#health{width:min(560px,calc(100vw - 20px));max-height:calc(100dvh - 20px);box-sizing:border-box;margin:auto;padding:16px;border:0;border-radius:16px;box-shadow:0 8px 40px rgba(20,23,26,.35);color:#14171a;background:#fff}
+#health::backdrop{background:rgba(20,23,26,.35)}
+#health header{display:flex;justify-content:space-between;align-items:center;font-size:20px;font-weight:700}
+#health header button{width:40px;height:40px;font-size:26px;line-height:1}
+#health h3{margin:14px 0 4px;font-size:15px;color:#59636b}
+#health ul{margin:0;padding:0;list-style:none}
+#health li{display:flex;gap:10px;align-items:baseline;padding:5px 0;font-size:16px}
+#health li i{flex:none;width:10px;height:10px;border-radius:50%;background:#2e9e4f}
+#health li.bad i{background:#b3261e}
+#health li.off i{background:#cfd5d8}
+#health li span{flex:1;min-width:0}
+#health li.bad span{font-weight:600}
+#health li small{display:block;color:#59636b;font-weight:400}
+#health li.bad small{color:#b3261e;font-weight:600}
+#health li time{flex:none;color:#59636b;font-size:13px}
 #task{width:min(620px,calc(100vw - 20px));max-height:calc(100dvh - 20px);box-sizing:border-box;margin:auto;padding:16px;border:0;border-radius:16px;box-shadow:0 8px 40px rgba(20,23,26,.35);color:#14171a;background:#fff}
 #task::backdrop{background:rgba(20,23,26,.35)}
 #task header{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;font-size:20px;font-weight:700}
@@ -38,6 +55,10 @@ border-radius:12px;background:#22272c;color:#fff;font-size:16px;line-height:1.35
   <textarea placeholder="Що зробити"></textarea>
   <p hidden></p>
   <button type="button" class="send">Додати</button>
+</dialog>
+<dialog id="health" aria-label="Стан">
+  <header>Стан<button type="button" class="shut" title="Закрити">×</button></header>
+  <div></div>
 </dialog>
 <script>
 "use strict";
@@ -98,7 +119,8 @@ const opener = text => onPc && /^[A-Za-z]:[\\/][^\n"*?<>|]*$/.test(text) ? "boar
 const outdated = next => Boolean(page) && next.version !== page.version && (location.reload(), true);
 function show(next) {
   if (outdated(next)) return;
-  const text = JSON.stringify(next);
+  const text = JSON.stringify({...next, health: null});  // сам стан карту не перемальовує
+  if (page) { page.health = next.health; paintHealth(); }
   if (text === last) return;
   const first = !page;
   page = next; last = text;
@@ -116,6 +138,9 @@ function show(next) {
   more.onclick = () => askTask();
   if (page.collector) document.getElementById("tools").prepend(refreshButton());
   document.getElementById("tools").prepend(more);
+  healthButton.type = "button"; healthButton.onclick = () => { asked = performance.now(); healthDialog.showModal(); };
+  document.getElementById("tools").prepend(healthButton);
+  paintHealth();
   if (page.entry) {  // кнопка входу поруч із «Уся дошка»
     const b = document.createElement("button");
     b.type = "button"; b.textContent = page.entry;
@@ -123,6 +148,52 @@ function show(next) {
     document.getElementById("tools").prepend(b);
   }
 }
+/* Стан служб і задач: мовчить зеленою крапкою, поки все гаразд; інакше рахує, що не так */
+const healthDialog = document.getElementById("health"), healthButton = document.createElement("button");
+const HOSTS = {london: ["Лондон", 40], pc: ["Комп", 90]};  // назва і скільки хвилин тиші ще нормально
+const when = iso => {
+  if (!iso) return "";
+  const d = new Date(iso), time = d.toLocaleTimeString("uk", {hour: "2-digit", minute: "2-digit"});
+  return d.toDateString() === new Date().toDateString() ? time : d.toLocaleDateString("uk", {day: "2-digit", month: "2-digit"}) + " " + time;
+};
+function paintHealth() {
+  const health = page.health || {};
+  healthButton.hidden = !Object.keys(health).length;
+  let broken = 0;
+  const parts = [];
+  for (const [host, [name, quiet]] of Object.entries(HOSTS)) {
+    const report = health[host];
+    if (!report) continue;
+    const silent = Date.now() - new Date(report.at) > quiet * 60000;
+    const items = [...report.items];
+    // мовчазний комп це звичайна річ (вимкнений), мовчазний сервер ні
+    if (silent && host === "london") items.unshift({name: "Сервер не звітує", state: "bad", note: "з " + when(report.at)});
+    items.sort((a, b) => (a.state === "bad" ? 0 : 1) - (b.state === "bad" ? 0 : 1));
+    broken += items.filter(i => i.state === "bad").length;
+    const title = document.createElement("h3"), list = document.createElement("ul");
+    title.textContent = name + " · " + (silent ? "мовчить, дані за " : "") + when(report.at);
+    list.append(...items.map(i => {
+      const row = document.createElement("li"), text = document.createElement("span"), time = document.createElement("time");
+      row.className = i.state;
+      text.textContent = i.name;
+      if (i.note) { const note = document.createElement("small"); note.textContent = i.note; text.append(note); }
+      time.textContent = when(i.last);
+      row.append(document.createElement("i"), text, time);
+      return row;
+    }));
+    parts.push(title, list);
+  }
+  healthDialog.querySelector("div").replaceChildren(...parts);
+  const mark = document.createElement("span"), word = document.createElement("span");
+  if (broken) mark.textContent = "▲ " + broken; else mark.className = "dot";
+  word.className = "word"; word.textContent = " Стан";
+  healthButton.className = broken ? "broken" : "";
+  healthButton.title = broken ? "Не гаразд: " + broken : "Усе працює";
+  healthButton.replaceChildren(mark, word);
+}
+healthDialog.querySelector(".shut").onclick = () => healthDialog.close();
+healthDialog.addEventListener("click", e => { if (performance.now() - asked < 400) { e.preventDefault(); e.stopPropagation(); } }, true);
+
 // «Оновити»: збиралка (на компі, а як він мовчить, на сервері) забирає запит і звітує; чекаємо на звіт
 function refreshButton() {
   const b = document.createElement("button"), word = document.createElement("span");
@@ -167,6 +238,7 @@ async function load() {
     if (!answer.ok) throw new Error(answer.status);
     const next = await answer.json();
     if (!page || !(Board.busy() || dialog.open)) show(next);
+    if (page) paintHealth();  // «мовчить» залежить і від часу
   } catch (e) { if (!page) note("Дошка не завантажилась (" + e.message + "). Онови сторінку."); }
 }
 addEventListener("DOMContentLoaded", load);

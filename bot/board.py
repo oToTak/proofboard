@@ -14,6 +14,7 @@
     python3 board.py take --id K --host pc|london       # забрати запит; уже взятий: код 1
     python3 board.py said --id K < текст                # написати власнику в чат
     python3 board.py refreshed --id K < текст           # звіт на кнопку «Оновити»: видно на сторінці, не в чаті
+    python3 board.py health --host pc|london < json    # стан служб і задач машини: [{"name","state","note","last"}]
 
 Тека даних: BOARD_HOME (типово ~/.board): board.db і config.json {"token": "...", "owner": <id чату власника>},
 за бажанням "port" (увімкнути сторінку web.py), "url" (її адреса https: кнопка «Дошка» в чаті) і "entry" (напис кнопки
@@ -500,7 +501,7 @@ def run(db: sqlite3.Connection, config: dict) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=("run", "add", "answers", "list", "open", "projects", "uni", "uni-show", "asks", "alive", "take", "said", "refreshed"))
+    ap.add_argument("command", choices=("run", "add", "answers", "list", "open", "projects", "uni", "uni-show", "asks", "alive", "take", "said", "refreshed", "health"))
     ap.add_argument("project", nargs="?", default="")
     ap.add_argument("--after", type=int, default=0)
     ap.add_argument("--wait", type=float, default=0)
@@ -508,7 +509,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--host", choices=tuple(entry.HOSTS))
     ap.add_argument("--presence", choices=("yes", "no"))
     a = ap.parse_args(argv)
-    need = {"alive": ("host", "presence"), "take": ("id", "host"), "said": ("id",), "refreshed": ("id",)}.get(a.command, ())
+    need = {"alive": ("host", "presence"), "take": ("id", "host"), "said": ("id",), "refreshed": ("id",), "health": ("host",)}.get(a.command, ())
     if missing := [f"--{name}" for name in need if getattr(a, name) is None]:
         ap.error(f"{a.command}: бракує {', '.join(missing)}")
     for stream in (sys.stdin, sys.stdout, sys.stderr):
@@ -562,6 +563,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if entry.take(db, a.id, a.host) else 1
     elif a.command == "refreshed":
         entry.refreshed(db, a.id, sys.stdin.read().strip()[:500])
+    elif a.command == "health":
+        if problem := entry.health(db, a.host, json.load(sys.stdin)):
+            print(problem, file=sys.stderr)
+            return 1
     elif a.command == "said":
         text = sys.stdin.read().strip()
         if not text or not db.execute("SELECT 1 FROM asks WHERE id=?", (a.id,)).fetchone():

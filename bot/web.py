@@ -53,7 +53,8 @@ def task(db, project: str, text: str) -> str:
 def shown(db) -> dict:
     # "collector": збиралка хоч раз озивалась, тож є кому виконати «Оновити»
     return {**adapter.page(db, dt.date.today()), "projects": board.projects(db),
-            "collector": bool(entry.hosts(db)), "refreshed": entry.last_refresh(db)}
+            "collector": bool(entry.hosts(db)), "refreshed": entry.last_refresh(db),
+            "health": entry.last_health(db)}
 
 
 def label(home: Path) -> str:
