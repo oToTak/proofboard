@@ -284,6 +284,15 @@ class Door(unittest.TestCase):
         self.assertEqual((got["collector"], got["refreshed"]["id"], got["refreshed"]["text"]), (True, first["ask"], "нових 2"))
         self.assertGreater(post()["ask"], first["ask"])
 
+    def test_light_schedule_is_kept_and_checked(self):
+        db = board.connect(":memory:")
+        self.assertIsNone(board.entry.last_light(db))
+        self.assertEqual(board.entry.light(db, {"group": "1.1", "days": {"2030-05-01": [["4:00", "07:00"], ["22:00", "24:00"]], "2030-05-02": []}}), "")
+        self.assertEqual(board.entry.last_light(db)["days"], {"2030-05-01": [["04:00", "07:00"], ["22:00", "24:00"]], "2030-05-02": []})
+        for wrong in ([], {"days": {}}, {"group": "1", "days": {"завтра": []}}, {"group": "1", "days": {"2030-05-01": [["25:00", "26:00"]]}}):
+            self.assertTrue(board.entry.light(db, wrong), wrong)
+        self.assertEqual(board.entry.last_light(db)["group"], "1.1")
+
     def test_health_from_two_machines(self):
         data = lambda: json.loads(self.ask(path="/board.json")[1])
         self.assertEqual(data()["health"], {})

@@ -158,17 +158,27 @@ function courseArea(d, data, x, y) {
     course: {line: tidy([...line]), stops: [...stops.values()], groups, plates, ties, head: {x: x + PAD, y: y + TITLE - 4, w: w - 2 * PAD}}};
 }
 
+// смуги доби (dir.strip.rows): по рядку на день, заштриховані проміжки (off, у годинах 0–24) і позначка «зараз»
+const STRIP_ROW = 104;
+function stripArea(d, x, y) {
+  const w = 4 * SX - GX + 2 * PAD, h = TITLE + d.strip.rows.length * STRIP_ROW + 6;
+  return {dir: d, box: {key: d.key, x, y, w, h, ox: x + PAD, oy: y + TITLE, spine: x + PAD / 2}, cells: new Map(), pos: new Map(), rect: {x, y, w, h}, arch: null,
+    label: {x: x + PAD, y, w: w - PAD - 12, h: TITLE - 18}, list: {x: x + PAD, y: y + h - 6, w: w - PAD, h: 0},
+    strip: {x: x + PAD, y: y + TITLE, w: w - 2 * PAD, rows: d.strip.rows}};
+}
+
 // окремі напрямки: не частина міста, без ліній і журналу. Стовпчиками праворуч від from, картки рядами за порядком у даних
-// (курс своєю лінією). Блок (dir.block, типово "apart") має свою рамку й починає свій стовпчик
+// (курс своєю лінією, смуги доби без карток). Блок (dir.block, типово "apart") має свою рамку й починає свій стовпчик
 const blockOf = d => d.block || "apart";
 function apartAreas(data, from, top, high) {
   const out = [], apart = DIRS.filter(q => q.apart), blocks = [...new Set(apart.map(blockOf))];
   let x = from, y = top, wide = 0, block = blocks[0];
   for (const d of blocks.flatMap(b => apart.filter(q => blockOf(q) === b))) {
     if (blockOf(d) !== block) { x += wide + APART; y = top; wide = 0; block = blockOf(d); }
-    if (d.course) {
-      let a = courseArea(d, data, x, y);
-      if (y > top && y + a.rect.h > top + high) { x += wide + GAP; y = top; wide = 0; a = courseArea(d, data, x, y); }
+    if (d.course || d.strip) {
+      const make = () => d.strip ? stripArea(d, x, y) : courseArea(d, data, x, y);
+      let a = make();
+      if (y > top && y + a.rect.h > top + high) { x += wide + GAP; y = top; wide = 0; a = make(); }
       out.push(a);
       y += a.rect.h + GAP;
       wide = Math.max(wide, a.rect.w);
@@ -762,6 +772,6 @@ function use(dirs, start) {
   }
   return fresh;
 }
-return {DIRS, DIR, use, layout, texted, chains, strong, tangle, enters, hit, faceAt, cellKey, W, H, AVE, TIP, THICK, REC_H, SIDE_W, HEAD, BAND, RING_R, TEXT_X};
+return {DIRS, DIR, use, layout, texted, chains, strong, tangle, enters, hit, faceAt, cellKey, W, H, AVE, TIP, THICK, REC_H, SIDE_W, HEAD, BAND, RING_R, TEXT_X, STRIP_ROW};
 })();
 if (typeof module !== "undefined") module.exports = BoardMap;

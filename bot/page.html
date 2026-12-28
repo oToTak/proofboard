@@ -115,6 +115,18 @@ function compose(next) {
   extra = {};
   const area = (key, block, name, color, mark) => dirs.push({key, block, name, color, mark, apart: true, ideas: []});
   const card = (id, dir, what, deeds = []) => { if (!extra[id]) { extra[id] = deeds; cards.push({id, dir, reports: [], ...what}); } };
+  if (next.light) {  // відключення світла: сьогодні й завтра смугами; нема графіка на день, то й відключень не оголошено
+    const light = next.light, now = new Date(), stale = now - new Date(light.at) > 2 * 3600000;
+    const hours = t => +t.slice(0, 2) + +t.slice(3) / 60;
+    const rows = ["Сьогодні", "Завтра"].map((label, n) => {
+      const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + n).toLocaleDateString("sv"), off = light.days[day];
+      return {label, known: !stale, off: (off || []).map(pair => pair.map(hours)),
+        note: stale ? "дані з " + when(light.at) : !off ? "відключень не оголошено"
+          : off.length ? "нема " + off.map(pair => pair.join("–")).join(", ") : "світло весь день"};
+    });
+    rows[0].now = Math.floor((now.getHours() * 60 + now.getMinutes()) / 10) / 6;
+    dirs.push({key: "s-light", block: "state", name: "Світло · черга " + light.group, color: "#8a6d00", mark: "Св", apart: true, ideas: [], strip: {rows}});
+  }
   if (next.entry) {  // стоїть на місці й показує, чи є; покликати з картки
     const p = next.presence || {};
     area("s-entry", "state", "Вхід", "#3b434b", "Вх");

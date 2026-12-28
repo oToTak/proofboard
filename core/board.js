@@ -680,6 +680,7 @@ function drawCourses(focus, level) {
   courseBits = [];
   const today = new Date().toLocaleDateString("sv"), keep = e => (courseBits.push(e), e);  // sv: РРРР-ММ-ДД за годинником того, хто дивиться
   for (const a of current.areas) {
+    if (a.strip) drawStrip(a, keep, focus && filter.dir !== a.dir.key ? " off" : "");
     const q = a.course;
     if (!q) continue;
     const k = a.dir.key, color = a.dir.color, dim = id => [" off", " soft", ""][level(id)];
@@ -719,6 +720,22 @@ function drawCourses(focus, level) {
     put(sum, q.head);
     planes.heads.append(sum);
   }
+}
+
+// смуги доби: назва дня й підпис, смуга, під нею години; off темні, known === false сіра (даним не віримо), now риска
+function drawStrip(a, keep, faded) {
+  const {x, y, w, rows} = a.strip, at = hour => x + w * Math.max(0, Math.min(24, hour)) / 24;
+  rows.forEach((row, i) => {
+    const top = y + i * BoardMap.STRIP_ROW, bar = top + 34;
+    const text = (cls, tx, ty, words) => { keep(shape("text", cls + faded, {x: tx, y: ty})).textContent = words; };
+    layerNow = planes.ground;
+    keep(shape("rect", "strip-on" + (row.known === false ? " unknown" : "") + faded, {x, y: bar, width: w, height: 34, rx: 9}));
+    for (const [from, to] of row.off || []) keep(shape("rect", "strip-off" + faded, {x: at(from), y: bar, width: at(to) - at(from), height: 34}));
+    text("strip-label", x, top + 24, row.label);
+    text("strip-note", x + wideOf(row.label, 700) * 21 + 14, top + 24, row.note || "");
+    for (const hour of [0, 6, 12, 18, 24]) text("strip-hour" + (hour === 0 ? " first" : hour === 24 ? " last" : ""), at(hour), bar + 54, String(hour));
+    if (row.now !== undefined) keep(shape("path", "strip-now" + faded, {d: `M${at(row.now)} ${bar - 6}V${bar + 40}`}));
+  });
 }
 
 // рамки трьох блоків (архів, місто, окремі напрямки) з назвами; лише коли сторінка дала назви (options.zones)

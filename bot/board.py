@@ -14,6 +14,7 @@
     python3 board.py take --id K --host pc|london       # забрати запит; уже взятий: код 1
     python3 board.py said --id K < текст                # написати власнику в чат
     python3 board.py refreshed --id K < текст           # звіт на кнопку «Оновити»: видно на сторінці, не в чаті
+    python3 board.py light < json                      # графік відключень світла (формат: entry.light)
     python3 board.py health --host pc|london < json    # стан служб і задач машини: [{"name","state","note","last"}]
     python3 board.py watch < json                      # список «Дивитись»: [{"title","note","date"}], замінює
     python3 board.py watch-marks                       # відгуки власника на нього (JSON)
@@ -521,7 +522,7 @@ def run(db: sqlite3.Connection, config: dict) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=("run", "add", "answers", "list", "open", "projects", "uni", "uni-show", "asks", "alive", "take", "said", "refreshed", "health", "watch", "watch-marks"))
+    ap.add_argument("command", choices=("run", "add", "answers", "list", "open", "projects", "uni", "uni-show", "asks", "alive", "take", "said", "refreshed", "health", "watch", "watch-marks", "light"))
     ap.add_argument("project", nargs="?", default="")
     ap.add_argument("--after", type=int, default=0)
     ap.add_argument("--wait", type=float, default=0)
@@ -585,6 +586,10 @@ def main(argv: list[str] | None = None) -> int:
         entry.refreshed(db, a.id, sys.stdin.read().strip()[:500])
     elif a.command == "health":
         if problem := entry.health(db, a.host, json.load(sys.stdin)):
+            print(problem, file=sys.stderr)
+            return 1
+    elif a.command == "light":
+        if problem := entry.light(db, json.load(sys.stdin)):
             print(problem, file=sys.stderr)
             return 1
     elif a.command == "watch":

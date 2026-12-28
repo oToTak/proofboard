@@ -55,7 +55,8 @@ def shown(db) -> dict:
     # "collector": збиралка хоч раз озивалась, тож є кому виконати «Оновити»
     return {**adapter.page(db, dt.date.today()), "projects": board.projects(db),
             "collector": bool(entry.hosts(db)), "refreshed": entry.last_refresh(db),
-            "health": entry.last_health(db), "watch": watch.listing(db), "presence": entry.status(db), "missed": board.missed(db)}
+            "health": entry.last_health(db), "watch": watch.listing(db), "presence": entry.status(db), "missed": board.missed(db),
+            "light": entry.last_light(db)}
 
 
 def label(home: Path) -> str:

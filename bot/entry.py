@@ -140,6 +140,35 @@ def last_health(db: sqlite3.Connection) -> dict:
     return json.loads(row["v"]) if row else {}
 
 
+def light(db: sqlite3.Connection, data, now: dt.datetime | None = None) -> str:
+    """Графік відключень світла (замінює попередній): {"group": "1.1", "days": {"РРРР-ММ-ДД": [["ГГ:ХХ", "ГГ:ХХ"]]}}.
+
+    День без запису: графіка на нього не оголошено. Повертає, що не так із даними, або ''."""
+    try:
+        group = str(data["group"])[:12]
+        days = {dt.date.fromisoformat(day).isoformat(): [[_clock(a), _clock(b)] for a, b in spans[:24]]
+                for day, spans in sorted(data["days"].items())[:7]}
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return 'чекаю {"group": назва, "days": {дата: [[від, до]]}}'
+    value = {"at": (now or _now()).isoformat(timespec="seconds"), "group": group, "days": days}
+    with db:
+        db.execute("INSERT OR REPLACE INTO kv VALUES('light', ?)", (json.dumps(value, ensure_ascii=False),))
+    return ""
+
+
+def _clock(text) -> str:
+    """'ГГ:ХХ' від 00:00 до 24:00, інакше ValueError."""
+    hour, minute = (int(x) for x in str(text).split(":"))
+    if not (0 <= hour < 24 and 0 <= minute < 60 or hour == 24 and minute == 0):
+        raise ValueError(text)
+    return f"{hour:02}:{minute:02}"
+
+
+def last_light(db: sqlite3.Connection) -> dict | None:
+    row = db.execute("SELECT v FROM kv WHERE k='light'").fetchone()
+    return json.loads(row["v"]) if row else None
+
+
 def message(db: sqlite3.Connection, label: str, text: str, now: dt.datetime | None = None) -> str:
     """Відповідь на кнопку чи «+ текст»; '' коли повідомлення не про це."""
     now, text = now or _now(), text.strip()

@@ -80,6 +80,16 @@ path{fill:none;stroke-linejoin:round}
 .boxes .node.deed.deed.hot,.boxes .node.deed.deed.near,.boxes .node.deed.deed.picked{border-color:var(--accent)}
 .near .node.deed,.far .node.deed{display:flex;align-items:center;padding:0 10px}
 .boxes .node.deed.off{opacity:.3}
+.strip-on{fill:#bfe3b4}
+.strip-on.unknown{fill:#d9dde0}
+.strip-off{fill:#3b434b}
+.strip-now{stroke:#d0342c;stroke-width:4;stroke-linecap:round}
+.strip-label{font-size:21px;font-weight:700}
+.strip-note{font-size:19px;fill:var(--hint)}
+.strip-hour{font-size:15px;fill:var(--hint);text-anchor:middle}
+.strip-hour.first{text-anchor:start}
+.strip-hour.last{text-anchor:end}
+.strip-on.off,.strip-off.off,.strip-now.off,.strip-label.off,.strip-note.off,.strip-hour.off{opacity:.3}
 .course-group{fill:#fff;fill-opacity:.72}
 .course-name{font-size:21px;font-weight:700}
 .tracks path.course{fill:none;stroke-width:13;stroke-linecap:round;stroke-opacity:1}
