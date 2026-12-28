@@ -44,6 +44,11 @@ class Map(unittest.TestCase):
         kept = json.loads(self.db.execute("SELECT v FROM kv WHERE k='places'").fetchone()["v"])["cards"]
         return {i for i, c in kept.items() if c["freed"] is None}
 
+    def test_about_is_under_the_question(self):
+        asked = card("мова", kind="питання", how="кроки", about="**Суть:** перенесено.\n\n**Пояснення:**\n- перше")
+        self.add(asked)
+        self.assertTrue(self.cards()["5"]["text"].startswith("**Суть:** перенесено.\n**Пояснення:**\n- перше\n\nЯк:"))
+
     def test_projects_states_and_arrows(self):
         shown = self.page()["board"]
         self.assertEqual([d["name"] for d in shown["dirs"][:2]], ["demo", "Інший проєкт"])

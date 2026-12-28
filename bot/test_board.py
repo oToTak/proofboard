@@ -25,6 +25,18 @@ class Board(unittest.TestCase):
     def state(self, n):
         return self.db.execute("SELECT state, answer, until FROM cards WHERE id=?", (n,)).fetchone()
 
+    def about(self, n=1):
+        return self.db.execute("SELECT about FROM cards WHERE id=?", (n,)).fetchone()[0]
+
+    def test_about_fills_an_old_card_and_does_not_reopen_a_later_one(self):
+        same = card("cv", kind="питання", options=["Python", "інше"])
+        self.assertEqual(board.upsert(self.db, {**same, "about": "Суть: а"}), "оновлена")  # той самий час
+        self.assertEqual(self.about(), "Суть: а")
+        self.assertEqual(board.upsert(self.db, {**same, "about": "Суть: б"}), "")          # давній повтор не міняє
+        self.say("1 пізніше 20.05")
+        self.assertEqual(board.upsert(self.db, {**same, "about": "Суть: б", "at": "2099-01-01T00:00:00"}), "оновлена")
+        self.assertEqual((self.about(), self.state(1)["state"]), ("Суть: б", "later"))
+
     def test_blocked_card_opens_after_answer(self):
         self.assertIn("після 1", board.listing(self.db, TODAY))
         out = self.say("1 1")

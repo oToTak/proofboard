@@ -151,6 +151,8 @@ def _about(c: sqlite3.Row) -> list[str]:
     place, how = c["place"] or "", c["how"] or ""
     pairs = (("Не раніше", board.day(c["since"] or "")), ("Строк", board.day(c["due"] or "")))
     out = [c["text"]] if _title(c) != c["text"] else []
+    if c["about"]:  # про що питання: одразу під ним
+        out.append(c["about"])
     out += [f"{name}: {value}" for name, value in pairs if value]
     if place:  # адреса стає посиланням; шлях чи назву програми браузер не відкриє, тож їх копіюють
         out.append(f"Де: {place}" if place.startswith(("http://", "https://")) else _copied("Де", place))

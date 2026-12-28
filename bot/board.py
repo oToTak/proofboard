@@ -27,7 +27,7 @@
 
 Картка: {"project", "key", "kind": "дія"|"питання", "text", "at": ISO-час, і за потреби "time", "after": [ключі],
 "next", "how" (може в кілька рядків), "where" (посилання, шлях чи програма), "options": [...], "from": "04.01" (не раніше), "due": "31.01" (строк), "done": "примітка",
-"removed": true}. Пара (project, key) одна: новіша картка оновлює стару; "done" закриває її з боку сесії.
+"removed": true, "about": "про що мова" (кілька рядків, показується під текстом картки)}. Пара (project, key) одна: новіша картка оновлює стару; "done" закриває її з боку сесії.
 Закриту (зроблену чи відмовлену) картку новий текст не відкриває й не міняє: лише text "знову · …" або «N назад».
 Картка виду "задача" (ключ «задача-N») навпаки: її пише власник зі сторінки, а робить сесія проєкту. Сесія лише
 закриває її ("done") чи знімає ("removed"); текст лишається власника, і в «чекає на тебе» її нема.
@@ -58,7 +58,7 @@ import entry
 import watch
 
 HINT = "Усе на дошці: кнопка «Дошка» внизу."
-CONTENT = ("kind", "text", "time", "after", "next", "how", "place", "options", "since", "due")  # place: поле "where" картки
+CONTENT = ("kind", "text", "time", "after", "next", "how", "place", "options", "since", "due", "about")  # place: поле "where" картки
 NUMBERS = {"один": 1, "перший": 1, "два": 2, "другий": 2, "три": 3, "третій": 3, "чотири": 4, "четвертий": 4,
            "пʼять": 5, "пятий": 5}
 TASK = "задача"
@@ -83,8 +83,10 @@ def connect(path: str | Path) -> sqlite3.Connection:
         CREATE TABLE IF NOT EXISTS asks(
             id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, kind TEXT, text TEXT, taken TEXT);
     """)
-    if "place" not in {c["name"] for c in db.execute("PRAGMA table_info(cards)")}:  # база, заведена раніше
-        db.execute("ALTER TABLE cards ADD COLUMN place TEXT NOT NULL DEFAULT ''")
+    have = {c["name"] for c in db.execute("PRAGMA table_info(cards)")}
+    for column in ("place", "about"):
+        if column not in have:  # база, заведена раніше
+            db.execute(f"ALTER TABLE cards ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
     return db
 
 
@@ -125,7 +127,12 @@ def upsert(db: sqlite3.Connection, card: dict) -> str:
     if not project or not key:
         return ""
     old = db.execute("SELECT * FROM cards WHERE project=? AND key=?", (project, key)).fetchone()
+    about = lines(card.get("about"))[:1500]
     if old and at <= old["at"]:
+        # повтор давнішого рядка нічого не міняє, лише дописує пояснення, якого в картки ще нема
+        if about and not old["about"] and clean(card.get("text"))[:600] == old["text"]:
+            db.execute("UPDATE cards SET about=? WHERE id=?", (about, old["id"]))
+            return "оновлена"
         return ""
     if card.get("removed"):
         if not old or old["state"] == "removed":
@@ -153,18 +160,19 @@ def upsert(db: sqlite3.Connection, card: dict) -> str:
            "place": clean(card.get("where"))[:500],
            "after": json.dumps([clean(x).casefold() for x in card.get("after") or []], ensure_ascii=False),
            "options": json.dumps([clean(x) for x in card.get("options") or []], ensure_ascii=False),
-           "since": card_date(card.get("from"), at), "due": card_date(card.get("due"), at)}
+           "since": card_date(card.get("from"), at), "due": card_date(card.get("due"), at), "about": about}
     if not new["text"]:
         return ""
     if not old:
         db.execute(f"INSERT INTO cards(project, key, at, {', '.join(CONTENT)}) VALUES({','.join('?' * (len(CONTENT) + 3))})",
                    (project, key, at, *(new[c] for c in CONTENT)))
         return "нова"
-    changed = closed or any(new[c] != old[c] for c in CONTENT) or old["state"] == "removed"
+    # інше пояснення того самого не відкриває відкладену картку знову
+    changed = closed or any(new[c] != old[c] for c in CONTENT if c != "about") or old["state"] == "removed"
     db.execute(f"UPDATE cards SET at=?, {', '.join(c + '=?' for c in CONTENT)} WHERE id=?",
                (at, *(new[c] for c in CONTENT), old["id"]))
     if not changed:
-        return ""
+        return "оновлена" if new["about"] != old["about"] else ""
     # по-новому поставлене чекає знову; але не тоді, коли власник відповів уже після цього рядка
     if old["state"] != "open" and at > answered_at(db, old["id"]):
         db.execute("UPDATE cards SET state='open', answer='', until='' WHERE id=?", (old["id"],))
@@ -294,6 +302,8 @@ def details(db: sqlite3.Connection, n: int) -> str:
     if not card:
         return f"№{n} нема."
     out = [f"{card['project']} · {card['kind']}", line(db, card)]
+    if card["about"]:
+        out.append(card["about"].replace("**", ""))
     if card["since"]:
         out.append("Не раніше: " + day(card["since"]))
     if waits := blockers(db, card):
