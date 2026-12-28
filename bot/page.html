@@ -15,37 +15,6 @@ border-radius:12px;background:#22272c;color:#fff;font-size:16px;line-height:1.35
 #tools{gap:8px;flex-wrap:wrap}
 #tools button{white-space:nowrap;padding:0 14px}
 @media (max-width:600px){#tools .word{display:none}#tools{gap:6px}#tools button{padding:0 11px}}  /* на телефоні лишається сам значок */
-#tools .dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#2e9e4f}
-#tools .broken{color:#b3261e}
-#health{width:min(560px,calc(100vw - 20px));max-height:calc(100dvh - 20px);box-sizing:border-box;margin:auto;padding:16px;border:0;border-radius:16px;box-shadow:0 8px 40px rgba(20,23,26,.35);color:#14171a;background:#fff}
-#health::backdrop{background:rgba(20,23,26,.35)}
-#health header{display:flex;justify-content:space-between;align-items:center;font-size:20px;font-weight:700}
-#health header button{width:40px;height:40px;font-size:26px;line-height:1}
-#health h3{margin:14px 0 4px;font-size:15px;color:#59636b}
-#health ul{margin:0;padding:0;list-style:none}
-#health li{display:flex;gap:10px;align-items:baseline;padding:5px 0;font-size:16px}
-#health li i{flex:none;width:10px;height:10px;border-radius:50%;background:#2e9e4f}
-#health li.bad i{background:#b3261e}
-#health li.off i{background:#cfd5d8}
-#health li span{flex:1;min-width:0}
-#health li.bad span{font-weight:600}
-#health li small{display:block;color:#59636b;font-weight:400}
-#health li.bad small{color:#b3261e;font-weight:600}
-#health li time{flex:none;color:#59636b;font-size:13px}
-#health,#watch{width:min(560px,calc(100vw - 20px))}
-#watch{max-height:calc(100dvh - 20px);box-sizing:border-box;margin:auto;padding:16px;border:0;border-radius:16px;box-shadow:0 8px 40px rgba(20,23,26,.35);color:#14171a;background:#fff}
-#watch::backdrop{background:rgba(20,23,26,.35)}
-#watch header{display:flex;justify-content:space-between;align-items:center;font-size:20px;font-weight:700}
-#watch header button{width:40px;height:40px;font-size:26px;line-height:1}
-#watch h3{margin:16px 0 4px;font-size:15px;color:#59636b}
-#watch details{border-top:1px solid #e3e7e9}
-#watch summary{cursor:pointer;padding:9px 0;font-size:16px;font-weight:600}
-#watch summary small{display:block;color:#59636b;font-size:13px;font-weight:400}
-#watch summary em{float:right;margin-left:8px;color:#59636b;font-size:13px;font-style:normal;font-weight:600}
-#watch textarea{width:100%;box-sizing:border-box;padding:8px;border:1px solid #cfd5d8;border-radius:10px;font:inherit;resize:vertical}
-#watch .row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 12px}
-#watch .row button{padding:0 14px;border:1px solid #cfd5d8;border-radius:999px;font-size:15px;font-weight:600;line-height:38px}
-#watch .row button.on{border-color:#14171a;background:#14171a;color:#fff}
 #task{width:min(620px,calc(100vw - 20px));max-height:calc(100dvh - 20px);box-sizing:border-box;margin:auto;padding:16px;border:0;border-radius:16px;box-shadow:0 8px 40px rgba(20,23,26,.35);color:#14171a;background:#fff}
 #task::backdrop{background:rgba(20,23,26,.35)}
 #task header{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;font-size:20px;font-weight:700}
@@ -69,14 +38,6 @@ border-radius:12px;background:#22272c;color:#fff;font-size:16px;line-height:1.35
   <textarea placeholder="Що зробити"></textarea>
   <p hidden></p>
   <button type="button" class="send">Додати</button>
-</dialog>
-<dialog id="health" aria-label="Стан">
-  <header>Стан<button type="button" class="shut" title="Закрити">×</button></header>
-  <div></div>
-</dialog>
-<dialog id="watch" aria-label="Дивитись">
-  <header>Дивитись<button type="button" class="shut" title="Закрити">×</button></header>
-  <div></div>
 </dialog>
 <script>
 "use strict";
@@ -135,133 +96,86 @@ const opener = text => onPc && /^[A-Za-z]:[\\/][^\n"*?<>|]*$/.test(text) ? "boar
 
 // код на сервері оновили: старий із новими даними може впасти й мовчки лишитись старим, тож беремо сторінку заново
 const outdated = next => Boolean(page) && next.version !== page.version && (location.reload(), true);
-function show(next) {
-  if (outdated(next)) return;
-  const text = JSON.stringify({...next, health: null, watch: null});  // стан і список карту не перемальовують
-  if (page) { page.health = next.health; page.watch = next.watch; paintHealth(); paintWatch(); }
-  if (text === last) return;
-  const first = !page;
-  page = next; last = text;
-  if (!first) { Board.update(page.board); return; }
-  Board.start(document.body, page.board, {
-    zones: {files: "Архів", town: "Проєкти", apart: "Універ"},
-    texts: {states: {open: "ще чекає", now: "можна зараз", done: "закрито"}, nowMore: "", reports: "Відповіді", noReport: "Відповіді нема.",
-      history: n => "Закриті картки: " + n},
-    actions: card => (page.buttons[card.id] || []).map(b => ({text: b.text, ask: b.ask, run: own => send(card.id, b.say, own)})),
-    add: {title: "Задача в цей проєкт", has: d => page.projects.includes(d.name), run: d => askTask(d.name)},
-    opener,
-  });
-  const more = document.createElement("button");
-  more.type = "button"; more.title = "Нова задача";
-  more.append("+", Object.assign(document.createElement("span"), {className: "word", textContent: " задача"}));
-  more.onclick = () => askTask();
-  if (page.collector) document.getElementById("tools").prepend(refreshButton());
-  document.getElementById("tools").prepend(more);
-  healthButton.type = "button"; healthButton.onclick = () => { asked = performance.now(); healthDialog.showModal(); };
-  document.getElementById("tools").prepend(healthButton);
-  watchButton.type = "button"; watchButton.title = "Що подивитись";
-  watchButton.append("▶", Object.assign(document.createElement("span"), {className: "word", textContent: " Дивитись"}));
-  watchButton.onclick = () => { asked = performance.now(); watchDialog.showModal(); };
-  document.getElementById("tools").prepend(watchButton);
-  paintHealth(); paintWatch();
-  if (page.entry) {  // кнопка входу поруч із «Уся дошка»
-    const b = document.createElement("button");
-    b.type = "button"; b.textContent = page.entry;
-    b.onclick = async () => { b.disabled = true; const failed = await send("", "entry"); if (failed) note(failed); b.disabled = false; };
-    document.getElementById("tools").prepend(b);
-  }
-}
-/* Стан служб і задач: мовчить зеленою крапкою, поки все гаразд; інакше рахує, що не так */
-const healthDialog = document.getElementById("health"), healthButton = document.createElement("button");
-const HOSTS = {london: ["Лондон", 40], pc: ["Комп", 90]};  // назва і скільки хвилин тиші ще нормально
+/* Те, що не задачі, стоїть на тій самій карті своїми блоками: вхід, стан машин і що подивитись. Складаємо тут, а не на
+   сервері, бо «мовчить» залежить від годинника, а час від поясу того, хто дивиться */
+const HOSTS = {london: ["Лондон", 40, "#4b6a88", "Лд"], pc: ["Комп", 90, "#2f7f6b", "Км"]};  // назва, скільки хвилин тиші ще нормально, колір, букви
+const VERDICTS = {no: "Не хочу", liked: "Зайшло", disliked: "Не зайшло"};
 const when = iso => {
   if (!iso) return "";
-  const d = new Date(iso), time = d.toLocaleTimeString("uk", {hour: "2-digit", minute: "2-digit"});
-  return d.toDateString() === new Date().toDateString() ? time : d.toLocaleDateString("uk", {day: "2-digit", month: "2-digit"}) + " " + time;
+  const d = new Date(iso);
+  return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString("uk", {hour: "2-digit", minute: "2-digit"})
+    : d.toLocaleDateString("uk", {day: "2-digit", month: "2-digit"});
 };
-function paintHealth() {
-  const health = page.health || {};
-  healthButton.hidden = !Object.keys(health).length;
-  let broken = 0;
-  const parts = [];
-  for (const [host, [name, quiet]] of Object.entries(HOSTS)) {
-    const report = health[host];
+const short = date => date.split("-").reverse().slice(0, 2).join(".");
+const hash = text => [...text].reduce((n, c) => (Math.imul(n, 31) + c.codePointAt(0)) >>> 0, 0).toString(36);
+let extra = {};  // id не-задачі → її кнопки
+
+function compose(next) {
+  const dirs = [], cards = [];
+  extra = {};
+  const area = (key, block, name, color, mark) => dirs.push({key, block, name, color, mark, apart: true, ideas: []});
+  const card = (id, dir, what, deeds = []) => { if (!extra[id]) { extra[id] = deeds; cards.push({id, dir, reports: [], ...what}); } };
+  if (next.entry) {  // стоїть на місці й показує, чи є; покликати з картки
+    const p = next.presence || {};
+    area("s-entry", "state", "Вхід", "#3b434b", "Вх");
+    card("s-entry-card", "s-entry", {title: next.entry + (p.host ? " є: " + p.host : p.asked ? " запускається" : " нема"),
+      code: p.host ? "✓" : "○", status: p.host ? "done" : p.asked ? "now" : "open",
+      says: p.host ? "на місці" : p.asked ? "попросив запустити" : "не запущений",
+      text: p.host || !p.seen ? "" : "Бачили: " + when(p.seen)},
+      p.host ? [] : [{text: "Покликати", run: () => send("", "entry")}]);
+  }
+  for (const [host, [name, quiet, color, mark]] of Object.entries(HOSTS)) {
+    const report = (next.health || {})[host];
     if (!report) continue;
     const silent = Date.now() - new Date(report.at) > quiet * 60000;
     const items = [...report.items];
     // мовчазний комп це звичайна річ (вимкнений), мовчазний сервер ні
     if (silent && host === "london") items.unshift({name: "Сервер не звітує", state: "bad", note: "з " + when(report.at)});
     items.sort((a, b) => (a.state === "bad" ? 0 : 1) - (b.state === "bad" ? 0 : 1));
-    broken += items.filter(i => i.state === "bad").length;
-    const title = document.createElement("h3"), list = document.createElement("ul");
-    title.textContent = name + " · " + (silent ? "мовчить, дані за " : "") + when(report.at);
-    list.append(...items.map(i => {
-      const row = document.createElement("li"), text = document.createElement("span"), time = document.createElement("time");
-      row.className = i.state;
-      text.textContent = i.name;
-      if (i.note) { const note = document.createElement("small"); note.textContent = i.note; text.append(note); }
-      time.textContent = when(i.last);
-      row.append(document.createElement("i"), text, time);
-      return row;
-    }));
-    parts.push(title, list);
+    area("s-" + host, "state", silent ? name + " мовчить" : name, color, mark);
+    for (const i of items) {
+      const state = i.state === "bad" ? "bad" : silent || i.state === "off" ? "off" : "ok";
+      card("s-" + host + "-" + hash(i.name), "s-" + host, {
+        title: i.note && (state === "bad" || i.note.length <= 34) ? i.name + " · " + i.note : i.name,
+        code: when(i.last) || {ok: "✓", bad: "▲", off: "○"}[state], status: state === "ok" ? "done" : "open",
+        tone: state === "bad" ? "bad" : "",
+        says: state === "bad" ? "не гаразд" : state === "ok" ? "працює" : silent ? "давно не звітував" : "вимкнено",
+        text: [i.note, i.last && "Востаннє: " + when(i.last), "Дані за " + when(report.at)].filter(Boolean).join("\n\n")});
+    }
   }
-  healthDialog.querySelector("div").replaceChildren(...parts);
-  const mark = document.createElement("span"), word = document.createElement("span");
-  if (broken) mark.textContent = "▲ " + broken; else mark.className = "dot";
-  word.className = "word"; word.textContent = " Стан";
-  healthButton.className = broken ? "broken" : "";
-  healthButton.title = broken ? "Не гаразд: " + broken : "Усе працює";
-  healthButton.replaceChildren(mark, word);
+  const list = next.watch || [];
+  if (list.length) area("w-list", "watch", "Подивитись", "#7a1045", "Дв");
+  // спершу те, про що ще не сказано, новіші поради вгорі
+  for (const i of [...list.filter(i => !i.mark).sort((a, b) => b.date.localeCompare(a.date)), ...list.filter(i => i.mark)]) {
+    const typed = () => { const field = document.querySelector("#read textarea"); return field ? field.value.trim() : i.text; };
+    card("w-" + hash(i.key), "w-list", {title: i.title,
+      code: VERDICTS[i.mark] || (i.text ? "✎" : i.date ? short(i.date) : "▶"), status: i.mark ? "done" : i.text ? "now" : "open",
+      says: VERDICTS[i.mark] || (i.text ? "є відгук" : "ще не сказав"),
+      text: [i.note, i.date && "Радили " + short(i.date)].filter(Boolean).join("\n\n")},
+      [...Object.entries(VERDICTS).map(([mark, label]) => ({text: (i.mark === mark ? "✓ " : "") + label,
+        run: () => send(i.key, "watch", typed(), {mark: i.mark === mark ? "" : mark})})),
+       {text: "Записати відгук", ask: "Відгук, хоч після кількох серій", value: i.text, run: own => send(i.key, "watch", own, {mark: i.mark})}]);
+  }
+  return {...next.board, dirs: [...next.board.dirs, ...dirs], cards: [...next.board.cards, ...cards]};
 }
-healthDialog.querySelector(".shut").onclick = () => healthDialog.close();
-healthDialog.addEventListener("click", e => { if (performance.now() - asked < 400) { e.preventDefault(); e.stopPropagation(); } }, true);
 
-/* Що подивитись: список від того, хто радить, і мій відгук на кожен тайтл */
-const watchDialog = document.getElementById("watch"), watchButton = document.createElement("button");
-const VERDICTS = {no: "Не хочу", liked: "Зайшло", disliked: "Не зайшло"};
-const drafts = {}, opened = new Set();
-let painted = "";
-function paintWatch() {
-  const items = page.watch || [];
-  watchButton.hidden = !items.length;
-  const state = JSON.stringify(items);
-  if (state === painted || watchDialog.contains(document.activeElement) && document.activeElement.tagName === "TEXTAREA") return;
-  painted = state;
-  const block = item => {
-    const box = document.createElement("details"), head = document.createElement("summary"), text = document.createElement("textarea");
-    const row = document.createElement("div");
-    box.open = opened.has(item.key);
-    box.ontoggle = () => box.open ? opened.add(item.key) : opened.delete(item.key);
-    const tag = VERDICTS[item.mark] || (item.text ? "є відгук" : "");
-    if (tag) head.append(Object.assign(document.createElement("em"), {textContent: tag}));
-    head.append(item.title);
-    const about = [item.note, item.date && "радили " + item.date.split("-").reverse().slice(0, 2).join(".")].filter(Boolean).join(" · ");
-    if (about) head.append(Object.assign(document.createElement("small"), {textContent: about}));
-    text.rows = 2; text.placeholder = "Відгук, хоч після кількох серій"; text.value = drafts[item.key] ?? item.text;
-    text.oninput = () => { drafts[item.key] = text.value; };
-    row.className = "row";
-    const press = (label, mark, on) => {
-      const b = Object.assign(document.createElement("button"), {type: "button", textContent: label, className: on ? "on" : ""});
-      b.onclick = async () => {
-        b.disabled = true; text.blur(); document.activeElement.blur();
-        const failed = await send(item.key, "watch", text.value, {mark});
-        if (failed) { b.disabled = false; alert(failed); } else delete drafts[item.key];
-      };
-      row.append(b);
-    };
-    for (const [mark, label] of Object.entries(VERDICTS)) press(label, item.mark === mark ? "" : mark, item.mark === mark);
-    press("Записати відгук", item.mark, false);
-    box.append(head, text, row);
-    return box;
-  };
-  const fresh = items.filter(i => !i.mark).sort((a, b) => b.date.localeCompare(a.date)), done = items.filter(i => i.mark);
-  const parts = fresh.map(block);
-  if (done.length) parts.push(Object.assign(document.createElement("h3"), {textContent: "Вже сказав: " + done.length}), ...done.map(block));
-  watchDialog.querySelector("div").replaceChildren(...parts);
+function show(next) {
+  if (outdated(next)) return;
+  const board = compose(next), text = JSON.stringify([board, next.buttons, next.projects, next.entry, next.collector]);
+  if (text === last) return;
+  const first = !page;
+  page = next; last = text;
+  if (!first) { Board.update(board); return; }
+  Board.start(document.body, board, {
+    zones: {files: "Архів", town: "Проєкти", state: "Стан", apart: "Універ", watch: "Дивитись"},
+    texts: {states: {open: "ще чекає", now: "можна зараз", done: "закрито"}, nowMore: "", reports: "Відповіді", noReport: "Відповіді нема.",
+      history: n => "Закриті картки: " + n},
+    actions: card => extra[card.id] || (page.buttons[card.id] || []).map(b => ({text: b.text, ask: b.ask, run: own => send(card.id, b.say, own)})),
+    add: {title: "Задача в цей проєкт", has: d => !d.apart && page.projects.includes(d.name), run: d => askTask(d.name)},
+    opener,
+  });
+  if (page.collector) document.getElementById("tools").prepend(refreshButton());
 }
-watchDialog.querySelector(".shut").onclick = () => watchDialog.close();
-watchDialog.addEventListener("click", e => { if (performance.now() - asked < 400) { e.preventDefault(); e.stopPropagation(); } }, true);
 
 // «Оновити»: збиралка (на компі, а як він мовчить, на сервері) забирає запит і звітує; чекаємо на звіт
 function refreshButton() {
@@ -307,7 +221,6 @@ async function load() {
     if (!answer.ok) throw new Error(answer.status);
     const next = await answer.json();
     if (!page || !(Board.busy() || dialog.open)) show(next);
-    if (page) { paintHealth(); paintWatch(); }  // «мовчить» залежить і від часу
   } catch (e) { if (!page) note("Дошка не завантажилась (" + e.message + "). Онови сторінку."); }
 }
 addEventListener("DOMContentLoaded", load);

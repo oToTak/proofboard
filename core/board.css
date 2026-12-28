@@ -50,6 +50,7 @@ path{fill:none;stroke-linejoin:round}
 .boxes .node{background:var(--card);border:2px solid var(--line);border-radius:11px;transition:left .45s,top .45s,opacity .2s,background-color .3s,border-color .15s,box-shadow .15s}
 .boxes .node[data-s=now]{background:var(--now);border-color:var(--now-line)}
 .boxes .node[data-s=done]{background:var(--done);border-color:var(--done-line)}
+.boxes .node[data-tone=bad]{background:#ffd0cb;border-color:#b3261e}
 .near .node{padding:24px 9px 0}
 .code{position:absolute;left:0;top:0;height:22px;padding:0 9px;border-radius:11px 0 9px 0;background:var(--own);color:#fff;font-size:16px;font-weight:700;line-height:21px;white-space:nowrap}
 .title,.big{display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;padding-bottom:.12em;text-wrap:balance;-webkit-hyphens:manual;hyphens:manual}
@@ -226,6 +227,7 @@ button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:poin
 .state>span:first-child{padding:4px 13px;border:1.5px solid var(--line);border-radius:20px;font-weight:600}
 .state[data-s=now]>span:first-child{background:var(--now);border-color:var(--now-line)}
 .state[data-s=done]>span:first-child{background:var(--done);border-color:var(--done-line)}
+.state[data-tone=bad]>span:first-child{background:#ffd0cb;border-color:#b3261e}
 /* дії, які дала сторінка */
 .state>.deed{margin-left:auto}.state>.deed~.deed{margin-left:0}
 #sheet .deed{border-radius:10px;background:var(--done);color:var(--fg);font-weight:600;line-height:40px;padding:0 20px;text-decoration:none}

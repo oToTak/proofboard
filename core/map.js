@@ -90,11 +90,14 @@ function streetsFor(cells) {
   return {box, axis, gate, width, height: Math.max(...list.map(b => b.y + b.h))};
 }
 
-// окремі напрямки: не частина міста, без ліній і журналу. Стовпчиками праворуч від from, картки рядами за порядком у даних
+// окремі напрямки: не частина міста, без ліній і журналу. Стовпчиками праворуч від from, картки рядами за порядком у даних.
+// Блок (dir.block, типово "apart") має свою рамку й починає свій стовпчик
+const blockOf = d => d.block || "apart";
 function apartAreas(data, from, top, high) {
-  const out = [];
-  let x = from, y = top, wide = 0;
-  for (const d of DIRS.filter(q => q.apart)) {
+  const out = [], apart = DIRS.filter(q => q.apart), blocks = [...new Set(apart.map(blockOf))];
+  let x = from, y = top, wide = 0, block = blocks[0];
+  for (const d of blocks.flatMap(b => apart.filter(q => blockOf(q) === b))) {
+    if (blockOf(d) !== block) { x += wide + APART; y = top; wide = 0; block = blockOf(d); }
     const own = data.cards.filter(c => c.dir === d.key), cols = Math.max(2, Math.min(4, Math.ceil(Math.sqrt(own.length))));
     const w = cols * SX - GX + 2 * PAD, h = TITLE + Math.max(1, Math.ceil(own.length / cols)) * SY + 6;
     if (y > top && y + h > top + high) { x += wide + GAP; y = top; wide = 0; }
@@ -644,7 +647,7 @@ function layout(data) {
   const zones = blocky ? framed([
     ["files", cover_([...areas.filter(a => a.arch).map(a => a.arch), ...(data.inbox ? [tray] : [])])],
     ["town", cover_([...areas.filter(a => !a.dir.apart).map(a => a.rect), ...drawn.flatMap(p => p.points.map(([x, y]) => ({x, y, w: 0, h: 0})))])],
-    ["apart", cover_(aside.map(a => a.rect))],
+    ...[...new Set(aside.map(a => blockOf(a.dir)))].map(b => [b, cover_(aside.filter(a => blockOf(a.dir) === b).map(a => a.rect))]),
   ]) : [];
   return {city, pos, areas, lines: order.ring, of, ports, heads, low, paths: drawn, arrows, zones,
     middle: l => aloof(l.a) || aloof(l.b) ? [centre(l.a), centre(l.b)] : route(l, null),  // middle: слабкі, серединою вулиць

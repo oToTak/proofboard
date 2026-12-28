@@ -62,6 +62,17 @@ def ask(db: sqlite3.Connection, kind: str, text: str, now: dt.datetime | None = 
                           ((now or _now()).isoformat(timespec="seconds"), kind, text)).lastrowid
 
 
+def status(db: sqlite3.Connection, now: dt.datetime | None = None) -> dict:
+    """Для картки входу на дошці: де він є зараз, коли його бачили й чи вже просили запустити."""
+    now = now or _now()
+    seen = hosts(db)
+    here = next((name for host, name in HOSTS.items()
+                 if (mark := seen.get(host)) and mark["presence"] and _age(mark["at"], now) <= FRESH), "")
+    pending = db.execute("SELECT at FROM asks WHERE kind='start' AND taken IS NULL ORDER BY id DESC LIMIT 1").fetchone()
+    return {"host": here, "seen": max((m["seen"] for m in seen.values() if m.get("seen")), default=""),
+            "asked": bool(pending and _age(pending["at"], now) < AGAIN)}
+
+
 def press(db: sqlite3.Connection, label: str, now: dt.datetime) -> str:
     seen = hosts(db)
     for host, name in HOSTS.items():

@@ -29,9 +29,9 @@
 
 | Що | Поля |
 |---|---|
-| `dirs` напрямки | `key*` латинкою, `name*`, `color` #rrggbb, `mark` дві букви, `ideas` пункти, що ще не задачі, `apart` окремим блоком праворуч, без ліній |
+| `dirs` напрямки | `key*` латинкою, `name*`, `color` #rrggbb, `mark` дві букви, `ideas` пункти, що ще не задачі, `apart` окремим блоком праворуч, без ліній; `block` у якій рамці |
 | `people` | `id*`, `name*`, `photo` |
-| `cards` | `id*`, `dir*`, `title*`, `status*`, `who`, `text`, `place`, `words`, `look` (id записів), `record`, `part`, `code`, `when`, `says`, `reports` |
+| `cards` | `id*`, `dir*`, `title*`, `status*`, `who`, `text`, `place`, `words`, `look` (id записів), `record`, `part`, `code`, `when`, `says`, `tone` (`bad`: червона), `reports` |
 | `links` | `a*`, `b*`, `t*`: `d` a чекає на b, `s` пов'язані сильно, `w` слабко. Між двома картками зв'язок один |
 | `records` архів | `id*`, `dir*`, `title*`, `part`, `lead`, `facts`, `who`, `text`. Без `text` запису на карті не видно |
 | `inbox` | звіти, для яких не знайшлось картки. Нема поля чи `null`: рамки на карті нема |
@@ -99,7 +99,7 @@ page = core.view({"content": content, "memory": memory})
 Board.start(document.body, page, {
   texts: {states: {open: "чекає", now: "можна зараз", done: "зроблено"}},  // будь-які слова з TEXTS у board.js
   actions: card => [{text: "Готово", run: () => send(card.id)},            // run повертає текст помилки або нічого
-                    {text: "Відповісти", ask: "своя відповідь", run: answer => send(card.id, answer)},
+                    {text: "Відповісти", ask: "своя відповідь", value: "що вже є в полі", run: answer => send(card.id, answer)},
                     {text: "Відкрити", href: "https://…"}],
   attach: (report, card) => sendReport(report, card),                      // нерозібраний звіт → картка
   picture: photo => address(photo),                                        // Promise з адресою картинки або null

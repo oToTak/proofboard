@@ -285,6 +285,7 @@ function readCard(c) {
   const where = el("div", "where"), state = el("div", "state"), s = stateOf(c), out = [where, el("h1", "", c.title), state];
   where.append(codeTag(c), [DIR.get(c.dir).name, c.part].filter(Boolean).join(" · "));
   state.dataset.s = s;
+  state.dataset.tone = c.tone || "";
   state.append(el("span", "", c.says || TEXTS.states[s]));
   if (c.who != null) state.append(person(c.who));
   out.push(...deeds(c, state));
@@ -316,6 +317,7 @@ function deeds(c, state) {
     if (!field) { state.append(b); continue; }
     field.placeholder = a.ask; field.setAttribute("aria-label", a.ask);
     field.rows = 4;
+    field.defaultValue = a.value || "";
     // з клавіатури Enter надсилає, Shift+Enter новий рядок; з телефона Enter це новий рядок, надсилає кнопка
     field.onkeydown = e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !touch.matches) { e.preventDefault(); if (!b.disabled) run(); } };
     field.oninput = () => { field.style.height = "auto"; field.style.height = field.scrollHeight + 3 + "px"; };
@@ -629,6 +631,7 @@ function render(scroll) {
     if (!p) continue;
     const e = piece(nodes, c.id, "node"), who = stateOf(c) === "now" && c.who != null, low = current.low.has(c.id);
     e.box.dataset.s = stateOf(c);
+    e.box.dataset.tone = c.tone || "";
     refill(e.near, codeTab(c, way.get(c.id)), fit("title", c.title, W - 18 - (who && low ? 22 : 0), H - 28, 600, [19, 17], 1.06));
     refill(e.far, fit("big", c.title, W - 14, who ? H - 20 : H - 8, 600, [26, 23, 20.5], 1.04));  // під аватаркою назва сідає нижче
     if (e.face) e.face.remove();
@@ -1083,7 +1086,7 @@ function openCard(id) {
   open(next);
 }
 // людина саме щось пише чи вибирає в панелі: нові дані краще дати трохи згодом
-const busy = () => Boolean(page && (page.slip || [...$("read").querySelectorAll("input,textarea")].some(e => e.value)));
+const busy = () => Boolean(page && (page.slip || [...$("read").querySelectorAll("input,textarea")].some(e => e.value !== e.defaultValue)));
 
 return {start, update, openCard, busy,
   // нутрощі для перевірок (tests/), не для сторінок

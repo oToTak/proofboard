@@ -54,6 +54,25 @@ class Map(unittest.TestCase):
         self.assertIn("Далі: підписки", shown["cards"][1]["text"])
         self.assertEqual(self.cards(dt.date(2030, 5, 12))["4"]["status"], "now")
 
+    def test_every_project_has_an_area_that_stays(self):
+        board.put_projects(self.db, ["demo", "порожній"])
+        empty = {d["name"]: d["key"] for d in self.page()["board"]["dirs"]}
+        self.assertEqual(sorted(empty), sorted(["demo", "Інший проєкт", "порожній"]))
+        with self.db:
+            board.add_task(self.db, "порожній", "перша задача")
+        page = self.page()["board"]
+        self.assertEqual({d["name"]: d["key"] for d in page["dirs"]}, empty)
+        self.assertEqual([c["dir"] for c in page["cards"] if c["title"] == "перша задача"], [empty["порожній"]])
+
+    def test_entry_card_says_whether_it_is_there(self):
+        now = dt.datetime(2030, 5, 10, 12, 0, tzinfo=dt.timezone.utc)
+        self.assertEqual(web.entry.status(self.db, now), {"host": "", "seen": "", "asked": False})
+        web.entry.alive(self.db, "pc", True, now)
+        self.assertEqual(web.entry.status(self.db, now)["host"], "комп")
+        later = now + dt.timedelta(minutes=10)
+        web.entry.press(self.db, "Помічник", later)
+        self.assertEqual(web.entry.status(self.db, later), {"host": "", "seen": now.isoformat(timespec="seconds"), "asked": True})
+
     def test_decor_lines_block_nothing(self):
         before = self.page()["board"]
         with self.db:

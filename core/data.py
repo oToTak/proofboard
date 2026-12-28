@@ -33,7 +33,8 @@ DIR = shape("key name", key=KEY, name=NAME, color={"type": "string", "pattern": 
             # власне місце в кільці (side разом із place), тоді вся дошка кільцем; зазвичай не давати: місце вибирає й пам'ятає ядро
             side={"type": "string", "enum": ["top", "bottom", "left", "right", "centre"]}, place={"type": "integer", "minimum": 0},
             cols={"type": "integer", "minimum": 1}, spine={"type": "string", "enum": ["east", "west"]},
-            apart={"type": "boolean", "description": "не частина міста: стоїть окремим блоком праворуч, без ліній і місця в SEATS"})
+            apart={"type": "boolean", "description": "не частина міста: стоїть окремим блоком праворуч, без ліній і місця в SEATS"},
+            block={**KEY, "description": "для apart: у якій рамці стоїть; назву рамці дає сторінка (options.zones)"})
 PERSON = shape("id name", id={"type": ["integer", "string"]}, name=NAME, photo={"type": "string", "description": "адреса фото"})
 CARD = shape("id dir title status", id=ID, dir=KEY, title=NAME,
              status={"type": "string", "enum": ["open", "now", "done"], "description": "біла, жовта, зелена"}, who=WHO,
@@ -44,6 +45,7 @@ CARD = shape("id dir title status", id=ID, dir=KEY, title=NAME,
              part={"type": "string", "description": "дрібний підпис біля напрямку"},
              code={"type": "string", "description": "свій код замість «Сю 2.1»"}, when=WHEN,
              says={"type": "string", "description": "свої слова про стан цієї картки замість texts.states"},
+             tone={"type": "string", "enum": ["", "bad"], "description": "bad: картка червона, щось не гаразд"},
              reports={"type": "array", "items": REPORT})
 LINK = shape("a b t", a=ID, b=ID, t={"type": "string", "enum": ["d", "s", "w"],
              "description": "d: a чекає на b; s: сильний зв'язок без порядку; w: слабкий"})

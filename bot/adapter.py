@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import sqlite3
 import sys
@@ -25,12 +26,16 @@ CLOSED = ("done", "refused")
 def content(db: sqlite3.Connection, today: dt.date) -> dict:
     """Зміст дошки для ядра. Порядок за номером картки, тож сталий."""
     rows = db.execute("SELECT * FROM cards ORDER BY id").fetchall()
+    bare = _bare(db)
     keys: dict[str, str] = {}  # проєкт → ключ напрямку; за номером його першої картки, тож не міняється
     for c in rows:
-        keys.setdefault(c["project"].casefold(), f"p{c['id']}")
+        name = c["project"].casefold()
+        keys.setdefault(name, _bare_key(name) if name in bare else f"p{c['id']}")
     live = [c for c in rows if c["state"] != "removed"]
     dirs = {keys[c["project"].casefold()]: c["project"] for c in reversed(live)}
     dirs = [{"key": k, "name": dirs[k]} for k in keys.values() if k in dirs]
+    taken = {d["name"].casefold() for d in dirs}  # на дошці кожен проєкт, і без карток: на його «+» кидають задачу
+    dirs += [{"key": keys.get(n.casefold()) or _bare_key(n), "name": n} for n in board.projects(db) if n.casefold() not in taken]
 
     said: dict[int, list[dict]] = {}  # відповіді на картку, найновіша перша
     for e in db.execute("SELECT * FROM events WHERE undone=0 ORDER BY id DESC"):
@@ -65,6 +70,16 @@ def content(db: sqlite3.Connection, today: dt.date) -> dict:
     return {"dirs": dirs + areas, "people": [], "cards": cards + topics, "records": list(records.values()), "inbox": None,
             "links": [{"a": str(a), "b": str(b), "t": "d"} for a, before in (waits | _decor(db, live, waits)).items()
                       for b in before]}
+
+
+def _bare_key(name: str) -> str:
+    return "j" + hashlib.sha1(name.casefold().encode("utf-8")).hexdigest()[:10]
+
+
+def _bare(db: sqlite3.Connection) -> set[str]:
+    """Проєкти, що вже стояли на дошці без карток: ключ у них від назви, тож перша картка площу не зсуне."""
+    row = db.execute("SELECT v FROM kv WHERE k='bare'").fetchone()
+    return set(json.loads(row["v"])) if row else set()
 
 
 def put_uni(db: sqlite3.Connection, data: dict) -> str:
@@ -189,5 +204,8 @@ def page(db: sqlite3.Connection, today: dt.date) -> dict:
         kept = json.dumps(memory, ensure_ascii=False)
         if not row or row["v"] != kept:
             db.execute("INSERT OR REPLACE INTO kv VALUES('places', ?)", (kept,))
+        bare = _bare(db)
+        if more := {d["name"].casefold() for d in shown["dirs"] if d["key"] == _bare_key(d["name"])} - bare:
+            db.execute("INSERT OR REPLACE INTO kv VALUES('bare', ?)", (json.dumps(sorted(bare | more), ensure_ascii=False),))
         rows = db.execute("SELECT * FROM cards WHERE state != 'removed'").fetchall()
     return {"board": core.view({"content": shown, "memory": memory}), "buttons": {str(c["id"]): buttons(c) for c in rows}}
