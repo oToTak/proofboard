@@ -59,6 +59,15 @@ function collisions(lay) {
   }
   return {...out, ...tangle(lay.paths)};
 }
+// архів днями: дні й крапки не налазять, крапки всередині свого дня, блок не на місті
+function daysOverlaps(lay) {
+  const {days} = lay, pairs = list => { let n = 0; for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) if (hit(list[i], list[j])) n++; return n; };
+  const box = new Map(days.days.map(d => [d.date, d.box]));
+  const inside = (r, b) => r.x >= b.x && r.y >= b.y && r.x + r.w <= b.x + b.w && r.y + r.h <= b.y + b.h;
+  return {dayDay: pairs(days.days.map(d => d.box)), dotDot: pairs(days.dots.map(d => d.hit)), textText: pairs(days.dots.map(d => d.text).filter(Boolean)),
+    dotOut: days.dots.filter(d => !inside(d.hit, box.get(d.date))).length,
+    daysCity: lay.areas.filter(a => hit(a.rect, days.rect)).length, records: lay.recs.size + lay.areas.filter(a => a.arch).length};
+}
 // які картки, що лишились на дошці, зрушили (на екрані чи в межах свого напрямку)
 function moved(before, after) {
   return [...before.pos].filter(([id, a]) => after.pos.has(id) && (a.x !== after.pos.get(id).x || a.y !== after.pos.get(id).y)).map(([id]) => id);

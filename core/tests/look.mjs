@@ -117,6 +117,42 @@ try {
   };
   for (const [name, boards] of Object.entries(growth)) await run(`${name} росте від 1 до ${boards.length} напрямків, старе на місці`, boards, true);
   await run("міста одразу з 1…40 напрямків", sizes, false);
+  // архів днями: вмикає сторінка. Проба з demo, де пів сотні карток закриті в різні дні, одні гуртом в одну хвилину
+  for (const [screen, ...size] of [["комп", 1920, 1080, false], ["телефон", 390, 780, true]]) {
+    await browser.open(server.url + "/", ...size);
+    await browser.js(read(join(HERE, "checks.js")) + ";0");
+    const got = await browser.js(`(() => {
+      const board = ${JSON.stringify(cases.demo)}, noon = back => { const t = new Date(); t.setDate(t.getDate() - back); t.setHours(12, 0, 0, 0); return t; };
+      const closed = board.cards.slice(0, 50);
+      board.cards.forEach(c => delete c.when);  // у пробі є свої закриті, з датами в майбутньому
+      closed.forEach((c, i) => {  // 30 за сьогодні (з них 14 тієї самої хвилини й 4 під північ), 15 за вчора, 5 за позавчора
+        const day = i < 30 ? 0 : i < 45 ? 1 : 2, t = noon(day);
+        if (i < 14) t.setHours(14, 0); else if (i < 18) t.setHours(23, 58); else t.setHours(9 + i % 12, i * 7 % 60);
+        c.status = "done"; c.when = t.toISOString(); c.tone = i % 9 === 4 ? "no" : "";
+      });
+      Board.start(document.body, board, {days: true});
+      globalThis.hit = Board.inside.hit;  // ним користується checks.js
+      const {inside} = Board, now = () => inside.current, dots = () => document.querySelectorAll(".dot").length, bad = lay => daysOverlaps(lay);
+      const out = {spots: now().days.spots.size, open: now().days.days.map(d => +d.open), dots: dots(), no: document.querySelectorAll(".dot.no").length, first: bad(now())};
+      const [, second] = now().days.days, city = JSON.stringify([...now().pos]);
+      inside.act({do: "day", id: second.date});
+      Object.assign(out, {both: dots(), second: bad(now()), still: JSON.stringify([...now().pos]) === city});
+      const old = now().days.dots.find(d => d.date === second.date);
+      inside.act({do: "dot", id: old.id});
+      const title = () => (document.querySelector("#read:not([hidden]) h1") || {}).textContent, want = board.cards.find(c => c.id === old.id).title;
+      out.opened = title() === want;
+      inside.act({do: "day", id: second.date});
+      Object.assign(out, {afterFold: title() === want, folded: dots()});
+      Board.update({...board, cards: board.cards.map(c => ({...c, status: "open"}))});
+      out.empty = [now().days.days.length, now().days.days[0].open, dots(), !!document.querySelector(".day-empty")];
+      return out;
+    })()`);
+    const clean = Object.values({...got.first, ...got.second}).every(n => !n);
+    say(clean && got.spots === 50 && String(got.open) === "1,0,0" && got.dots === 30 && got.no === 3 && got.both === 45 && got.folded === 30,
+      `архів днями, ${screen}: сьогодні розгорнуте, решта згорнуті; крапок ${got.dots}, з учорашнім ${got.both}; ніщо не налазить` + (clean ? "" : " " + JSON.stringify([got.first, got.second])));
+    say(got.still && got.opened && got.afterFold && String(got.empty) === "1,true,0,true",
+      `архів днями, ${screen}: день розгортається, місто на місці; крапка відкриває картку; порожнє сьогодні розгорнуте` + (got.opened && got.afterFold ? "" : " " + JSON.stringify(got)));
+  }
   if (original) for (const [name, board] of Object.entries(cases).filter(q => own(q[0]) && q[1].inbox)) for (const size of [[1920, 1080, false], [390, 780, true]]) {
     const seen = [];
     await browser.still();  // без перельотів: після них браузер згладжує краї щоразу по-іншому

@@ -4,7 +4,7 @@
    Дошка сама нікуди не ходить і нічого не зберігає. Людські тексти вставляються лише як текст (textContent), розмітку з них
    виконати не можна. */
 const Board = (() => {
-const {DIRS, DIR, layout, texted, chains, strong, hit, W, H, AVE, TIP, THICK, REC_H, SIDE_W, HEAD, BAND, RING_R} = BoardMap;
+const {DIRS, DIR, layout, dayKey, texted, chains, strong, hit, W, H, AVE, TIP, THICK, REC_H, SIDE_W, HEAD, BAND, RING_R} = BoardMap;
 
 // Усі слова дошки. Сторінка міняє будь-які з них: options.texts
 const many = (n, one, few, lot) =>
@@ -24,6 +24,7 @@ const TEXTS = {
   failed: "Не вийшло. Спробуй ще раз.",
   course: {done: "знаєш", now: "розібрати", open: "попереду"}, youAreHere: "ти тут", courseWarn: "У файлі курсу помилка",
   topics: "Теми", deeds: "Що зробити",
+  today: "Сьогодні", closedDay: n => "закрито " + n, noneToday: "Сьогодні ще нічого не закрито.", refused: "відмова",
 };
 
 /* ================= МАЛЮВАННЯ ================= */
@@ -37,6 +38,8 @@ let page = null, trail = [];                      // що в панелі: {card
 let options = {};                                 // що дав той, хто підключив дошку: README.md, «Підключити»
 const nodes = new Map(), notes = new Map(), slipNodes = new Map();  // картка, запис, звіт → {box, near, far, face}
 const labels = new Map(), ideas = new Map(), boxes = new Map(), grounds = new Map(), zones = new Map();  // zones: рамка блоку → {rect, name, at}
+// архів днями (options.days): крапка картки, рядок дня; які дні розгорнуто чи згорнуто рукою
+const dotNodes = new Map(), dayNodes = new Map(), dayOpen = new Map();
 /* Шари полотна знизу вгору. Те, що змінюється з відстанню, лежить окремими шарами: near подробиці, far великі назви.
    Один шар гасне, другий проступає, тому жоден текст не переноситься по-новому й не переїжджає */
 const planes = {};
@@ -56,7 +59,8 @@ function build(root) {
   read.setAttribute("role", "dialog"); read.setAttribute("aria-label", TEXTS.panel);
   read.hidden = side.hidden = true;
   root.append(map, box("aside", "right", box("div", "panel", people, cats, key), side, box("div", "tools", all)), read);
-  for (const name of ["ground", "tracks", "files", "cards", "near", "far", "faces", "heads"]) {
+  if (options.days) { const tip = box("div", "tip"); tip.hidden = true; root.append(tip); }
+  for (const name of ["ground", "tracks", "files", "days", "cards", "near", "far", "faces", "heads"]) {
     const e = planes[name] = name === "ground" || name === "tracks" ? document.createElementNS(NS, "svg") : document.createElement("div");
     e.setAttribute("class", "plane " + name + (name === "files" || name === "cards" ? " boxes" : ""));
     $("world").append(e);
@@ -116,7 +120,8 @@ const own = (e, dir) => tint(e, DIR.get(dir).color);
 const slips = () => data.inbox || [], slipOf = id => slips().find(r => r.id === id);
 const goes = (e, to) => { e.dataset.go = to; return e; };       // "card:id" чи "rec:id"
 const tagOf = (text, dir) => own(el("span", "tag", text), dir);
-const codeTag = c => { const t = tagOf(codeOf(c), c.dir); if (!current.pos.has(c.id)) t.classList.add("old"); return t; };  // колишній код: сірим контуром
+const spotOf = id => current.days ? current.days.spots.get(id) : undefined;  // де в днях закрита картка
+const codeTag = c => { const t = tagOf(codeOf(c), c.dir); if (!current.pos.has(c.id) && !spotOf(c.id)) t.classList.add("old"); return t; };  // колишній код: сірим контуром
 const codeTab = (c, way) => { const t = own(el("span", "code", codeOf(c)), c.dir); if (way) t.dataset.way = way; return t; };  // way: слово поруч із кодом
 const nameOf = who => PERSON.has(who) ? PERSON.get(who).name : "?";
 const hue = id => typeof id === "number" ? id * 137 % 360 : [...String(id)].reduce((n, c) => (n * 31 + c.codePointAt(0)) % 360, 0);
@@ -234,7 +239,8 @@ function recLink(r, text) {
   return e;
 }
 function taskLink(c) {
-  const live = current.pos.has(c.id), b = goes(el(live || c.record && recOf(c.record) ? "button" : "span", "task"), live ? "card:" + c.id : "rec:" + c.record);
+  const live = current.pos.has(c.id), dotted = !live && spotOf(c.id);  // в архіві днями закрита картка відкривається сама
+  const b = goes(el(live || dotted || c.record && recOf(c.record) ? "button" : "span", "task"), live || dotted ? "card:" + c.id : "rec:" + c.record);
   if (live) b.dataset.s = stateOf(c);
   b.append(codeTag(c), c.title + (live ? "" : TEXTS.archived));
   return b;
@@ -368,12 +374,14 @@ function readIdeas(d) {
 }
 const KINDS = {  // що буває в панелі: як знайти, назвати, прочитати й чийого воно кольору
   card: {get: id => data.cards.find(c => c.id === id), title: c => codeOf(c) + " " + c.title, read: readCard, color: c => DIR.get(c.dir).color, at: id => current.pos.get(id)},
-  rec: {get: id => recOf(id), title: r => r.title, read: readRecord, color: r => DIR.get(r.dir).color, at: id => current.recs.get(id)},
+  rec: {get: id => recOf(id), title: r => r.title, read: readRecord, color: r => DIR.get(r.dir).color,
+    at: id => current.recs.get(id) || current.days && current.days.days[0].head},
   slip: {get: id => slipOf(id), title: () => TEXTS.report, read: readSlip, color: () => options.inboxColor, at: id => current.inbox && current.inbox.slips.get(id)},
   ideas: {get: key => DIR.get(key), title: d => d.name, read: readIdeas, color: d => d.color, at: key => current.areas.find(a => a.dir.key === key).list}
 };
 const kindOf = p => Object.keys(KINDS).find(k => p[k] !== undefined);
-const shownIn = p => { const k = kindOf(p); return {...KINDS[k], id: p[k], what: KINDS[k].get(p[k])}; };
+// dot: картку відкрили з днів, тож вона «стоїть» там, а не на мапі
+const shownIn = p => { const k = kindOf(p); return {...KINDS[k], id: p[k], what: KINDS[k].get(p[k]), ...(p.dot ? {at: id => spotOf(id) || current.pos.get(id)} : {})}; };
 const same = (a, b) => a && b && kindOf(a) === kindOf(b) && a[kindOf(a)] === b[kindOf(b)];
 const titleOf = p => { const q = shownIn(p); return q.title(q.what); };
 const refill = (e, ...kids) => { e.textContent = ""; e.append(...kids); };
@@ -396,6 +404,7 @@ function drawPanel(scroll) {
 let kept = null, placed = null;
 const sameView = a => a && a.x === aim.x && a.y === aim.y && a.k === aim.k;
 function open(next, inside) {
+  if (next.card && current.days && !current.pos.has(next.card)) next = {...next, dot: true};
   if (same(page, next)) { if (!inside) close(); return; }
   if (!page || !sameView(placed)) kept = {...aim};
   if (inside && page) trail.push({...page, scroll: $("read").scrollTop}); else trail = [];
@@ -425,7 +434,7 @@ function reveal() {
 
 /* ---------- ФІЛЬТР: 2 яскраво, 1 приглушено, решта сіра. cards: картка → рівень, link: зв'язок → рівень.
    Відкрита картка головніша за фільтр; закрили її, фільтр повернувся ---------- */
-const litCard = () => { const p = [...trail, page].reverse().find(q => q && q.card); return p && current.pos.has(p.card) ? p.card : null; };
+const litCard = () => { const p = [...trail, page].reverse().find(q => q && q.card); return p && !p.dot && current.pos.has(p.card) ? p.card : null; };
 function focusOf(byId) {
   const card = litCard();
   if (!card && !filter.dir && filter.person === null) return null;
@@ -581,8 +590,8 @@ function place(e, cls, r) { for (const k in e) if (e[k]) { e[k].className = cls 
 function clear(map, keep) { for (const [id, e] of map) if (!keep.has(id)) { map.delete(id); for (const k in e) if (e[k]) e[k].remove(); } }
 
 function render(scroll) {
-  if (laid !== data) { current = layout(data); laid = data; bounds = null; }
-  trail = trail.filter(p => shownIn(p).what && (!p.card || current.pos.has(p.card)));
+  if (laid !== data) { current = layout(data, mode()); laid = data; bounds = null; }
+  trail = trail.filter(p => shownIn(p).what && (!p.card || shownIn(p).at(p.card)));
   if (page && !(shownIn(page).what && shownIn(page).at(shownIn(page).id))) { page = null; trail = []; }
   const byId = new Map(data.cards.map(c => [c.id, c])), focus = focusOf(byId), level = id => focus ? focus.cards.get(id) || 0 : 2, chosen = litCard();
   planes.tracks.textContent = "";
@@ -650,6 +659,7 @@ function render(scroll) {
       + (low ? " low" : "") + (who ? " busy" : ""), {w: W, h: H, ...p});
   }
   drawCourses(focus, level);
+  drawDays(focus);
   drawArchives(focus);
   drawInbox(focus);
   bar();
@@ -659,6 +669,72 @@ function render(scroll) {
   hot = [];
   hover();
   drawPanel(scroll);
+}
+
+/* ---------- АРХІВ ДНЯМИ: дні, лінії напрямків і крапки. У сторінці лише крапки розгорнутих днів ---------- */
+const mode = () => options.days ? {days: {narrow: phone.matches, today: dayKey(new Date()), open: dayOpen}} : undefined;
+const dayName = day => {
+  // сьогоднішньому день тижня не потрібен, а на телефоні з ним не влазить
+  const words = new Date(day.date + "T12:00").toLocaleDateString(TEXTS.locale, {...(day.today ? {} : {weekday: "short"}), day: "numeric", month: "long"});
+  return day.today ? TEXTS.today + ", " + words : words;
+};
+function drawDays(focus) {
+  if (!options.days) return;
+  const plane = planes.days, byId = new Map(data.cards.map(c => [c.id, c]));
+  plane.textContent = "";
+  plane.classList.toggle("narrow", current.days.narrow);
+  dotNodes.clear(); dayNodes.clear();
+  const add = (cls, r, text) => { const e = el("div", cls, text); put(e, r); plane.append(e); return e; };
+  const off = dir => focus && filter.dir && filter.dir !== dir;
+  for (const day of current.days.days) {
+    if (day.open) add("day-box", day.box);
+    const head = add("day-head" + (day.open ? " open" : "") + (day.today ? " today" : ""), day.head);
+    head.append(el("i", "", day.open ? "▾" : "▸"), el("b", "", dayName(day)), el("span", "", TEXTS.closedDay(day.count)));
+    dayNodes.set(day.date, head);
+    for (const t of day.ticks) {
+      add("day-tick", {x: t.x, y: t.y + 28, w: 2, h: Math.max(0, t.h - 28)});
+      add("day-hour", {x: t.x, y: t.y}, String(t.hour));
+    }
+    if (day.empty) add("day-empty", day.empty, TEXTS.noneToday);
+    for (const l of day.lines) {
+      const dim = off(l.dir) ? " off" : "", name = own(add("day-dir" + dim, l.label), l.dir);
+      name.append(el("i", "", DIR.get(l.dir).mark), el("span", "", DIR.get(l.dir).name), el("small", "", String(l.count)));
+      own(add("day-line" + dim, l.bar), l.dir);
+    }
+  }
+  for (const d of current.days.dots) {
+    const c = byId.get(d.id);
+    const dim = focus && (filter.dir ? filter.dir !== d.dir : filter.person !== null ? c.who !== filter.person : !focus.cards.get(d.id)) ? " off" : "";
+    const e = own(add("dot" + (d.no ? " no" : "") + dim + (page && page.card === d.id ? " picked" : ""), {x: d.x, y: d.y}), d.dir);
+    dotNodes.set(d.id, {box: e, dot: d, card: c});
+    if (d.text) {
+      const text = add("dot-text" + dim, d.text), line = el("span");
+      line.append(el("b", "", d.time), " " + c.title);
+      text.append(line);
+    }
+  }
+}
+// розгорнути чи згорнути день: місто й лінії не перераховуються
+function redays() {
+  current.redays(mode().days);
+  bounds = null;
+  render();
+}
+function toggleDay(date) {
+  dayOpen.set(date, !current.days.days.find(q => q.date === date).open);
+  redays();
+}
+// підказка біля мишки: що за крапка
+function tell(t) {
+  const tip = $("tip");
+  if (!tip) return;
+  const found = t.do === "dot" && mouse && !phone.matches && dotNodes.get(t.id);
+  tip.hidden = !found;
+  if (!found) return;
+  const {dot, card} = found;
+  refill(tip, el("small", "", [dot.time, codeOf(card), DIR.get(card.dir).name, dot.no ? TEXTS.refused : ""].filter(Boolean).join(" · ")), el("b", "", card.title));
+  tip.style.left = Math.max(8, Math.min(innerWidth - tip.offsetWidth - 8, mouse.x + 14)) + "px";
+  tip.style.top = (mouse.y + 18 + tip.offsetHeight > innerHeight ? mouse.y - tip.offsetHeight - 12 : mouse.y + 18) + "px";
 }
 
 /* ---------- ЛІНІЯ КУРСУ: станції й дії це звичайні картки (їх відкривають і наводять так само), решта тут ---------- */
@@ -776,7 +852,7 @@ function drawArchives(focus) {
     put(e.box, a.arch);
   }
   clear(notes, current.recs);
-  for (const r of texted(data)) {
+  for (const r of texted(data).filter(q => current.recs.has(q.id))) {
     const e = piece(notes, r.id, "rec"), at = current.recs.get(r.id), points = el("div"), marks = el("p"), touch = touchesOf(r), part = el("small", "", r.part || "");
     for (const k of ["box", "near", "far"]) own(e[k], r.dir);
     if ((r.facts || []).length) for (const [n, v] of r.facts.slice(0, 3)) { const s = el("span"); s.append(el("em", "", n + ": "), v); points.append(s); }
@@ -900,7 +976,8 @@ function around(rects) {
 }
 const parts = a => a.arch ? [a.rect, a.arch] : [a.rect];
 // усе, до чого наближає клік: напрямок з архівом і нерозібрані
-const regions = () => [...current.areas.map(a => ({key: a.dir.key, rects: parts(a), things: () => [...a.pos.values(), ...texted(data).filter(r => r.dir === a.dir.key).map(r => current.recs.get(r.id))]})),
+const regions = () => [...current.areas.map(a => ({key: a.dir.key, rects: parts(a), things: () => [...a.pos.values(), ...texted(data).map(r => r.dir === a.dir.key && current.recs.get(r.id)).filter(Boolean)]})),
+  ...(current.days ? [{key: "-days", rects: [current.days.rect], things: () => [...current.days.dots.map(d => d.hit), ...current.days.days.map(d => d.head)]}] : []),
   ...(current.inbox ? [{key: "-inbox", rects: [current.inbox.rect], things: () => [...current.inbox.slips.values()]}] : [])];
 let bounds = null;
 // уся дошка разом із лініями: у малому місті вулиця може йти далі за площі
@@ -914,7 +991,8 @@ function wholeView() {
 function dirView(key, at) {
   const a = regions().find(q => q.key === key), f = frame(), b = around(a.rects);
   // смугу доби читають цілою: вона вміщається по ширині й на телефоні, без нижньої межі CLOSE
-  const fit = Math.min(f.w / b.w, f.h / b.h, 1.25), k = current.areas.some(q => q.dir.key === key && q.strip) ? fit : Math.max(CLOSE, fit);
+  // дні читають по ширині: вниз вони довгі, їх гортають
+  const fit = Math.min(f.w / b.w, key === "-days" ? Infinity : f.h / b.h, 1.25), k = current.areas.some(q => q.dir.key === key && q.strip) ? fit : Math.max(CLOSE, fit);
   const mid = p => [p.x + (p.w || W) / 2, p.y + (p.h || H) / 2], far = p => Math.hypot(mid(p)[0] - at.x, mid(p)[1] - at.y);
   const things = a.things().sort((p, q) => far(p) - far(q));
   const [cx, cy] = things.length ? mid(things[0]) : [at.x, at.y];
@@ -979,6 +1057,7 @@ function move(to, how) {
 let scaled = 0;  // для якого масштабу розставлено назви
 function draw(to) {
   const {x, y, k, whole = false} = to, world = $("world");
+  if ($("tip")) $("tip").hidden = true;
   Object.assign(view, {x, y, k, whole});
   world.style.transform = `translate(${x}px,${y}px) scale(${k})`;
   if (scaled === k || lite.matches && fingers.size > 1) return;  // щипок: назви й шари перерахуємо, коли палець відпустять
@@ -1024,7 +1103,9 @@ function zoomAt(x, y, times, x2 = x, y2 = y, how) {
 // блок у рамці: від її верху до найнижчого, що в ньому є, тож порожній низ рамки не дрібнить картки
 function zoneView(z) {
   const f = frame(), inside = regions().flatMap(a => a.rects).filter(r => hit(z, {x: r.x + r.w / 2, y: r.y + r.h / 2, w: 0, h: 0}));
-  const b = around([{x: z.x, y: z.y, w: z.w, h: 0}, ...inside]), h = Math.min(b.h + 24, z.h), k = Math.min(f.w / b.w, f.h / h, 1.25);
+  // дні довгі: їх блок показуємо по ширині від сьогоднішнього, а не цілком
+  const b = around([{x: z.x, y: z.y, w: z.w, h: 0}, ...inside]), tall = current.days && z.key === "files" ? f.h * b.w / f.w : Infinity;
+  const h = Math.min(b.h + 24, z.h, tall), k = Math.min(f.w / b.w, f.h / h, 1.25);
   return {k, x: f.x + f.w / 2 - k * (b.x + b.w / 2), y: f.y + f.h / 2 - k * (b.y + h / 2), whole: false};
 }
 const there = v => Math.abs(v.k - view.k) < v.k * .03 && Math.abs(v.x - view.x) < 8 && Math.abs(v.y - view.y) < 8;  // уже тут стоїмо
@@ -1036,6 +1117,10 @@ function targetAt(cx, cy) {
   if (near()) {
     for (const [id, q] of current.pos) { const r = {x: q.x, y: q.y, w: q.w || W, h: q.h || H}; if (hit(r, p)) return {do: "card", id, rects: [r]}; }
     for (const [id, r] of current.recs) if (hit(r, p)) return {do: "rec", id, rects: [r]};
+    if (current.days) {
+      for (const d of current.days.dots) if (hit(d.hit, p)) return {do: "dot", id: d.id, rects: [d.hit]};
+      for (const d of current.days.days) if (hit(d.head, p)) return {do: "day", id: d.date, rects: [d.head]};
+    }
     for (const [id, r] of current.inbox ? current.inbox.slips : []) if (hit(r, p)) return {do: "slip", id, rects: [r]};
     for (const a of current.areas) if ((a.dir.ideas || []).length && hit(a.list, p)) return {do: "ideas", id: a.dir.key, rects: [a.list]};
     for (const [id, e] of labels) {  // назва з «+»: додати в цей напрямок
@@ -1058,6 +1143,8 @@ function targetAt(cx, cy) {
 function act(t) {
   if (flying) return;
   if (KINDS[t.do]) { opened = performance.now(); open({[t.do]: t.id}); }
+  else if (t.do === "dot") { opened = performance.now(); open({card: t.id, dot: true}); }
+  else if (t.do === "day") toggleDay(t.id);
   else if (t.do === "dir") move(dirView(t.id, t.at), "fly");
   else if (t.do === "zone") move(t.to, "fly");
   else if (t.do === "add") { opened = performance.now(); options.add.run(DIR.get(t.id)); }
@@ -1068,7 +1155,9 @@ function act(t) {
 // підсвічується саме те, на що подіє клік: власний контур картки, рамка напрямку з архівом
 function shapesOf(t) {
   if (t.do === "zone") return zones.has(t.id) ? [zones.get(t.id).rect] : [];
-  if (t.do === "dir") return t.id === "-inbox" ? [tray.box] : [grounds.get(t.id), ...(boxes.has(t.id) ? [boxes.get(t.id).box] : [])];
+  if (t.do === "dir") return t.id === "-inbox" ? [tray.box] : t.id === "-days" ? [] : [grounds.get(t.id), ...(boxes.has(t.id) ? [boxes.get(t.id).box] : [])];
+  if (t.do === "dot") return [dotNodes.get(t.id).box];
+  if (t.do === "day") return [dayNodes.get(t.id)];
   if (t.do === "ideas") return [ideas.get(t.id)];
   const map = {card: nodes, rec: notes, slip: slipNodes}[t.do];
   return map ? [map.get(t.id).box] : [];
@@ -1085,6 +1174,7 @@ function hover() {
   const t = mouse && !fingers.size ? targetAt(mouse.x, mouse.y) : {do: ""};
   $("map").dataset.do = t.do;
   light(shapesOf(t));
+  tell(t);
 }
 
 const fingers = new Map(), COAST = 190, WHEEL = 65;  // мс: докочування і наздоганяння коліщатка
@@ -1134,6 +1224,10 @@ $("map").onpointerup = $("map").onpointercancel = e => {
   if (!lite.matches && Math.hypot(vx, vy) > .2) move({x: view.x + vx * COAST, y: view.y + vy * COAST, k: view.k}, COAST); else hover();
 };
 $("map").onpointerleave = () => { mouse = null; if (data) hover(); };
+if (options.days) {
+  if (phone.addEventListener) phone.addEventListener("change", () => { if (data) redays(); });
+  setInterval(() => { if (current && current.days && current.days.today !== dayKey(new Date())) redays(); }, 60000);  // настав новий день
+}
 $("map").addEventListener("wheel", e => {
   e.preventDefault();
   if (!data) return;
@@ -1186,7 +1280,12 @@ function update(board) {
 function openCard(id) {
   const c = cardOf(id);
   if (!c) return;
-  const next = current.pos.has(id) ? {card: id} : c.record && recOf(c.record) ? {rec: c.record} : null;
+  const dotted = !current.pos.has(id) && spotOf(id);
+  if (dotted) {  // її день розгортаємо, щоб крапку було видно
+    const day = current.days.days.find(q => q.head === dotted);
+    if (day) { dayOpen.set(day.date, true); redays(); }
+  }
+  const next = current.pos.has(id) ? {card: id} : dotted ? {card: id, dot: true} : c.record && recOf(c.record) ? {rec: c.record} : null;
   if (!next) return;
   const p = shownIn(next).at(shownIn(next).id), f = frame(), k = 1;
   move({k, x: f.x + f.w / 2 - k * (p.x + (p.w || W) / 2), y: f.y + f.h / 2 - k * (p.y + (p.h || H) / 2)});
@@ -1197,5 +1296,5 @@ const busy = () => Boolean(page && (page.slip || [...$("read").querySelectorAll(
 
 return {start, update, openCard, busy,
   // нутрощі для перевірок (tests/), не для сторінок
-  inside: {...BoardMap, view, draw, act, move, open, close, choose, wholeView, labels, nodes, notes, slipNodes, get current() { return current; }}};
+  inside: {...BoardMap, view, draw, act, move, open, close, choose, wholeView, labels, nodes, notes, slipNodes, dotNodes, dayNodes, get current() { return current; }}};
 })();

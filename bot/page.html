@@ -185,6 +185,7 @@ function show(next) {
   page = next; last = text;
   if (!first) { Board.update(board); return; }
   Board.start(document.body, board, {
+    days: true,  // архів днями: крапка на кожну закриту картку
     zones: {files: "Архів", town: "Проєкти", state: "Стан", apart: "Універ", watch: "Дивитись"},
     texts: {states: {open: "ще чекає", now: "можна зараз", done: "закрито"}, nowMore: "", reports: "Відповіді", noReport: "Відповіді нема.",
       history: n => "Закриті картки: " + n},

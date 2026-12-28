@@ -118,6 +118,15 @@ class Map(unittest.TestCase):
         self.assertEqual(self.cards()["5"]["status"], "now")
         self.assertLessEqual({"3", "5"}, self.on_map())
 
+    def test_closed_cards_carry_time_and_refusal(self):
+        """Архів днями бере час закриття з when, а відмову малює порожньою крапкою."""
+        board.reply(self.db, "3 відмова: не треба", TODAY)
+        board.reply(self.db, "1 1", TODAY)
+        shown = self.cards()
+        self.assertEqual((shown["3"]["status"], shown["3"].get("tone"), shown["1"].get("tone")), ("done", "no", None))
+        self.assertTrue(shown["3"]["when"] and shown["1"]["when"])
+        self.assertNotIn("when", shown["2"])
+
     def test_places_only_grow(self):
         """Старі картки не рухаються: стартова укладка та сама, журнал лише дописується, місця проєктів ті самі."""
         before = self.page()["board"]

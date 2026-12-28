@@ -196,6 +196,101 @@ function apartAreas(data, from, top, high) {
   }
   return out;
 }
+/* ---------- АРХІВ ДНЯМИ (режим, який вмикає сторінка): замість архівів напрямків один блок ліворуч, новіші дні згори.
+   Розгорнутий день це лінії напрямків і кругла крапка на кожну картку, закриту того дня (status done і when). Широкий вигляд:
+   час зліва направо; вузький (телефон): час згори донизу, поруч із крапкою час і назва. Згорнутий день це рядок без крапок.
+   o: {narrow, today: "РРРР-ММ-ДД", open: Map(день → чи розгорнутий; без запису розгорнутий лише сьогоднішній)} ---------- */
+// ширини; висота рядка дня; проміжок; стовпчик назв; крок крапок і скільки їх стає стосом, доки не почнуть їхати вбік
+const DAY = {wide: 1560, narrow: 460, head: 64, gap: 12, names: 280, axis: 34, row: 46, step: 30, lanes: 5, drift: 3, tall: 56};
+const two = n => String(n).padStart(2, "0");
+const dayKey = t => `${t.getFullYear()}-${two(t.getMonth() + 1)}-${two(t.getDate())}`;  // за годинником того, хто дивиться
+// крапки одного напрямку за часом: перша вільна доріжка, де час не зсувається; далі нова (до DAY.lanes), далі зсув праворуч
+function lined(list, at, end) {
+  const last = [];
+  for (const q of list) {
+    const want = at(q.hour), free = last.findIndex(x => x + DAY.step <= want);
+    let lane = free >= 0 ? free : last.length;
+    if (free < 0 && last.length >= DAY.lanes) {
+      const near = last.indexOf(Math.min(...last));
+      if (last[near] + DAY.step - want <= DAY.drift * DAY.step) lane = near;
+    }
+    q.x = Math.max(want, lane < last.length ? last[lane] + DAY.step : want);
+    q.lane = lane;
+    last[lane] = q.x;
+  }
+  const limit = last.map(() => end);  // пізно ввечері не виїжджати за край: сусіди зліва поступаються
+  for (let i = list.length - 1; i >= 0; i--) {
+    const q = list[i];
+    q.x = Math.min(q.x, limit[q.lane]);
+    limit[q.lane] = q.x - DAY.step;
+  }
+  return last.length;
+}
+function daysBlock(data, o, right, top) {
+  const byDay = new Map([[o.today, []]]);
+  for (const c of data.cards) {
+    const t = c.status === "done" && c.when && DIR.has(c.dir) && !DIR.get(c.dir).apart ? new Date(c.when) : null;  // окремі лінії не напрямки міста
+    if (!t || isNaN(t)) continue;
+    const date = dayKey(t);
+    if (!byDay.has(date)) byDay.set(date, []);
+    byDay.get(date).push({id: c.id, dir: c.dir, no: c.tone === "no", at: +t, date, hour: t.getHours() + t.getMinutes() / 60,
+      time: two(t.getHours()) + ":" + two(t.getMinutes())});
+  }
+  const w = o.narrow ? DAY.narrow : DAY.wide, x = right - w, days = [], dots = [], spots = new Map();
+  let y = top;
+  for (const date of [...byDay.keys()].sort().reverse()) {
+    const list = byDay.get(date).sort((a, b) => a.at - b.at), open = o.open.has(date) ? o.open.get(date) : date === o.today;
+    const day = {date, today: date === o.today, open, count: list.length, head: {x, y, w, h: DAY.head}, lines: [], ticks: [], empty: null};
+    days.push(day);
+    if (!open) {
+      for (const q of list) spots.set(q.id, day.head);
+      day.box = day.head;
+      y += DAY.head + DAY.gap;
+      continue;
+    }
+    const groups = DIRS.map(d => [d.key, list.filter(q => q.dir === d.key)]).filter(g => g[1].length);
+    let cy = y + DAY.head;
+    if (o.narrow) {
+      for (const [dir, own] of groups) {
+        const line = {dir, count: own.length, label: {x: x + 18, y: cy, w: w - 30, h: 36}};
+        cy += 40;
+        for (const q of own) {
+          Object.assign(q, {x: x + 36, y: cy + DAY.tall / 2, hit: {x: x + 6, y: cy + 2, w: w - 12, h: DAY.tall - 4},
+            text: {x: x + 64, y: cy + 6, w: w - 76, h: DAY.tall - 10}});
+          cy += DAY.tall;
+        }
+        line.bar = {x: own[0].x - 4, y: own[0].y, w: 8, h: own[own.length - 1].y - own[0].y};
+        day.lines.push(line);
+        cy += 6;
+      }
+    } else {
+      // шкала дня: від першої закритої (парна година, не пізніше 16) до півночі, порожній день від восьмої
+      const from = list.length ? Math.min(16, 2 * Math.floor(Math.min(...list.map(q => q.hour)) / 2)) : 8, x0 = x + DAY.names, x1 = x + w - 36;
+      const at = hour => x0 + (x1 - x0) * (hour - from) / (24 - from), body = cy;
+      cy += DAY.axis;
+      for (const [dir, own] of groups) {
+        const lanes = lined(own, at, x1), high = Math.max(DAY.row, lanes * DAY.step + 14), mid = cy + high / 2;
+        for (const q of own) {
+          q.y = mid + (q.lane - (lanes - 1) / 2) * DAY.step;
+          q.hit = {x: q.x - DAY.step / 2, y: q.y - DAY.step / 2, w: DAY.step, h: DAY.step};
+        }
+        day.lines.push({dir, count: own.length, bar: {x: x0 - 14, y: mid - 4, w: x1 - x0 + 28, h: 8}, label: {x: x + 20, y: mid - 18, w: DAY.names - 48, h: 36}});
+        cy += high;
+      }
+      if (!list.length) cy += DAY.tall;
+      for (let hour = from, by = 24 - from > 10 ? 2 : 1; hour <= 24; hour += by) day.ticks.push({hour, x: at(hour), y: body, h: cy - body});
+    }
+    if (!list.length) {
+      day.empty = {x: x + 22, y: o.narrow ? cy : cy - DAY.tall, w: w - 44, h: DAY.tall};
+      if (o.narrow) cy += DAY.tall;
+    }
+    for (const q of list) { dots.push(q); spots.set(q.id, q.hit); }
+    day.box = {x, y, w, h: cy + 10 - y};
+    y += day.box.h + DAY.gap;
+  }
+  return {rect: {x, y: top, w, h: y - DAY.gap - top}, narrow: o.narrow, today: o.today, days, dots, spots};
+}
+
 const cover_ = rects => {  // найменший прямокутник довкола всіх
   if (!rects.length) return null;
   const x = Math.min(...rects.map(r => r.x)), y = Math.min(...rects.map(r => r.y));
@@ -534,7 +629,7 @@ function portsFor(ends) {  // ends: [{l, line, way}]
 }
 let ringMemo = null;
 
-function layout(data) {
+function layout(data, mode) {  // mode.days: архів днями (daysBlock), без нього архіви напрямків
   const byId = new Map(data.cards.map(c => [c.id, c]));
   const weight = new Map(), home = new Map(data.start.cards.map(c => [c.id, c.dir]));  // сильні зв'язки назовні, лише стартові
   for (const l of data.start.links) if (strong(l) && home.get(l.a) !== home.get(l.b))
@@ -568,7 +663,7 @@ function layout(data) {
   const trayHigh = HEAD.across + (slipRows ? slipRows * (REC_H + REC_GAP) : 74), under = data.inbox ? edge.top + trayHigh + GAP : edge.top;  // квартали: нерозібрані згори, архіви під ними
   files.y = under;
   for (const area of areas) {
-    const {dir: d, box} = area, own = texted(data).filter(r => r.dir === d.key), n = own.length;
+    const {dir: d, box} = area, own = mode && mode.days ? [] : texted(data).filter(r => r.dir === d.key), n = own.length;
     if (!n) { area.arch = null; continue; }
     const across = !blocky && (d.side === "top" || d.side === "bottom"), west = blocky || d.side === "left" || d.side === "centre" && !d.place, tall = TALL[blocky ? "left" : d.side], head = across ? HEAD.across : HEAD.side;
     const cols = across ? Math.floor((box.w - REC_GAP) / 264) : Math.ceil(n / tall), rows = across ? Math.ceil(n / cols) : Math.min(n, tall);
@@ -730,14 +825,21 @@ function layout(data) {
   for (const [id, list] of ports) for (const q of list) if (q.way === "in") heads.push({id, x: q.x, y: pos.get(id).y + H, line: q.line, links: q.links});
   const drawn = paths(), aloof = id => DIR.get(byId.get(id).dir).apart, centre = id => [pos.get(id).x + W / 2, pos.get(id).y + H / 2];
   // рамки лише в кварталах: у кільці архіви стоять довкола міста, одним прямокутником їх не обвести
-  const zones = blocky ? framed([
-    ["files", cover_([...areas.filter(a => a.arch).map(a => a.arch), ...(data.inbox ? [tray] : [])])],
-    ["town", cover_([...areas.filter(a => !a.dir.apart).map(a => a.rect), ...drawn.flatMap(p => p.points.map(([x, y]) => ({x, y, w: 0, h: 0})))])],
-    ...[...new Set(aside.map(a => blockOf(a.dir)))].map(b => [b, cover_(aside.filter(a => blockOf(a.dir) === b).map(a => a.rect))]),
-  ]) : [];
-  return {city, pos, areas, lines: order.ring, of, ports, heads, low, paths: drawn, arrows, zones,
+  const out = {city, pos, areas, lines: order.ring, of, ports, heads, low, paths: drawn, arrows,
     middle: l => aloof(l.a) || aloof(l.b) ? [centre(l.a), centre(l.b)] : route(l, null),  // middle: слабкі, серединою вулиць
     rails: areas.filter(a => a.arch && !blocky).map(a => ({dir: a.dir.key, points: toArch(a)})), recs, inbox: data.inbox ? {rect: tray, slips} : null, grown, data};
+  // дні ліворуч від міста (під нерозібраними в кварталах, лівіше за них у кільці). redays: інші дні розгорнуті, місто не рухається
+  out.redays = o => {
+    const days = o ? daysBlock(data, o, data.inbox && !blocky ? tray.x - GAP : edge.left - ARCH_GAP, blocky ? under : edge.top) : null;
+    out.days = days;
+    out.zones = blocky ? framed([
+      ["files", cover_([...areas.filter(a => a.arch).map(a => a.arch), ...(data.inbox ? [tray] : []), ...(days ? [days.rect] : [])])],
+      ["town", cover_([...areas.filter(a => !a.dir.apart).map(a => a.rect), ...drawn.flatMap(p => p.points.map(([x, y]) => ({x, y, w: 0, h: 0})))])],
+      ...[...new Set(aside.map(a => blockOf(a.dir)))].map(b => [b, cover_(aside.filter(a => blockOf(a.dir) === b).map(a => a.rect))]),
+    ]) : [];
+  };
+  out.redays(mode && mode.days);
+  return out;
 }
 
 // стрілка ланцюжка: з правого краю в лівий край наступної; просто над чи під: навпростець
@@ -772,6 +874,6 @@ function use(dirs, start) {
   }
   return fresh;
 }
-return {DIRS, DIR, use, layout, texted, chains, strong, tangle, enters, hit, faceAt, cellKey, W, H, AVE, TIP, THICK, REC_H, SIDE_W, HEAD, BAND, RING_R, TEXT_X, STRIP_ROW};
+return {DIRS, DIR, use, layout, dayKey, texted, chains, strong, tangle, enters, hit, faceAt, cellKey, W, H, AVE, TIP, THICK, REC_H, SIDE_W, HEAD, BAND, RING_R, TEXT_X, STRIP_ROW};
 })();
 if (typeof module !== "undefined") module.exports = BoardMap;

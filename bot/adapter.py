@@ -62,6 +62,8 @@ def content(db: sqlite3.Connection, today: dt.date) -> dict:
         card = {"id": str(n), "code": f"№{n}", "dir": keys[c["project"].casefold()], "title": _title(c),  # код той самий, що в боті
                 "status": "now" if n in ready else "done" if c["state"] in CLOSED else "open",
                 "part": " · ".join(filter(None, (c["kind"], c["time"]))), "text": "\n\n".join(_about(c)), "reports": said.get(n, [])}
+        if c["state"] == "refused":
+            card["tone"] = "no"  # в архіві днями це порожня крапка
         if (first := min(chains[n])) in records:
             card["record"] = records[first]["id"]
         cards.append(card)
