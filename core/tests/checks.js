@@ -68,6 +68,18 @@ function daysOverlaps(lay) {
     dotOut: days.dots.filter(d => !inside(d.hit, box.get(d.date))).length,
     daysCity: lay.areas.filter(a => hit(a.rect, days.rect)).length, records: lay.recs.size + lay.areas.filter(a => a.arch).length};
 }
+// станції архіву днями на сторінці: круглі, кожна з підписом, текст у межах свого дня, підписи низьких ліній не лізуть на плашки
+function stationsLook() {
+  const all = s => [...document.querySelectorAll(s)], box = e => e.getBoundingClientRect();
+  const days = all(".day-box").map(box), texts = all(".d-lean>*,.d-flat>*,.d-pin>*").map(box);
+  const inside = r => days.some(b => r.left >= b.left - 1 && r.top >= b.top - 1 && r.right <= b.right + 1 && r.bottom <= b.bottom + 1);
+  const over = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+  const flats = all(".d-flat>*").map(box), ends = all(".d-end").map(box);
+  return {oval: all(".d-stop").filter(e => e.offsetWidth !== e.offsetHeight).length,
+    bare: all(".d-stop").length - all(".d-lean,.d-flat,.d-pin").length, unread: texts.filter(r => !r.width).length,
+    clipped: texts.filter(r => !inside(r)).length, flatEnd: flats.filter(a => ends.some(b => over(a, b))).length,
+    flatFlat: flats.filter((a, i) => flats.some((b, j) => j > i && over(a, b))).length};
+}
 // які картки, що лишились на дошці, зрушили (на екрані чи в межах свого напрямку)
 function moved(before, after) {
   return [...before.pos].filter(([id, a]) => after.pos.has(id) && (a.x !== after.pos.get(id).x || a.y !== after.pos.get(id).y)).map(([id]) => id);

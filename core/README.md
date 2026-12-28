@@ -31,7 +31,7 @@
 |---|---|
 | `dirs` напрямки | `key*` латинкою, `name*`, `color` #rrggbb, `mark` дві букви, `ideas` пункти, що ще не задачі, `apart` окремим блоком праворуч, без ліній; `block` у якій рамці |
 | `people` | `id*`, `name*`, `photo` |
-| `cards` | `id*`, `dir*`, `title*`, `status*`, `who`, `text`, `place`, `words`, `look` (id записів), `record`, `part`, `code`, `when`, `says`, `tone` (`bad`: червона), `reports` |
+| `cards` | `id*`, `dir*`, `title*`, `status*`, `who`, `text`, `place`, `words`, `look` (id записів), `record`, `part`, `code`, `when`, `says`, `tone` (`bad`: червона; `no`: закрита відмовою), `said` (чим закрито, коротко), `by` (`ses`: записала сесія), `reports` |
 | `links` | `a*`, `b*`, `t*`: `d` a чекає на b, `s` пов'язані сильно, `w` слабко. Між двома картками зв'язок один |
 | `records` архів | `id*`, `dir*`, `title*`, `part`, `lead`, `facts`, `who`, `text`. Без `text` запису на карті не видно |
 | `inbox` | звіти, для яких не знайшлось картки. Нема поля чи `null`: рамки на карті нема |

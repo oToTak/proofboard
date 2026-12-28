@@ -196,51 +196,84 @@ function apartAreas(data, from, top, high) {
   }
   return out;
 }
-/* ---------- АРХІВ ДНЯМИ (режим, який вмикає сторінка): замість архівів напрямків один блок ліворуч, новіші дні згори.
-   Розгорнутий день це лінії напрямків і кругла крапка на кожну картку, закриту того дня (status done і when). Широкий вигляд:
-   час зліва направо; вузький (телефон): час згори донизу, поруч із крапкою час і назва. Згорнутий день це рядок без крапок.
-   o: {narrow, today: "РРРР-ММ-ДД", open: Map(день → чи розгорнутий; без запису розгорнутий лише сьогоднішній)} ---------- */
-// ширини; висота рядка дня; проміжок; стовпчик назв; крок крапок і скільки їх стає стосом, доки не почнуть їхати вбік
-const DAY = {wide: 1560, narrow: 460, head: 64, gap: 12, names: 280, axis: 34, row: 46, step: 30, lanes: 5, drift: 3, tall: 56};
+/* ---------- АРХІВ ДНЯМИ. Напрямок це лінія метро, закрита картка це станція, час іде зліва направо смугами годин.
+   Лінії дня за спаданням числа станцій, кінці всіх днів на одній вертикалі. На телефоні ті самі лінії стоять сторч. ---------- */
+// row: ширина рядка дати; step: місце станції; pad і least: поля й найменша ширина години; tall і low: висота лінії з похилими
+// підписами й лінії на одну-дві станції; hours: рядок годин; tail: місце під кінцеву плашку; flat: підпис у низькій лінії
+const DAY = {row: 900, narrow: 390, head: 64, gap: 12, step: 40, pad: 30, least: 2.6, tall: 222, low: 46, hours: 56, tail: 360, flat: 340, lean: 240, empty: 56};
 const two = n => String(n).padStart(2, "0");
 const dayKey = t => `${t.getFullYear()}-${two(t.getMonth() + 1)}-${two(t.getDate())}`;  // за годинником того, хто дивиться
-// крапки одного напрямку за часом: перша вільна доріжка, де час не зсувається; далі нова (до DAY.lanes), далі зсув праворуч
-function lined(list, at, end) {
-  const last = [];
-  for (const q of list) {
-    const want = at(q.hour), free = last.findIndex(x => x + DAY.step <= want);
-    let lane = free >= 0 ? free : last.length;
-    if (free < 0 && last.length >= DAY.lanes) {
-      const near = last.indexOf(Math.min(...last));
-      if (last[near] + DAY.step - want <= DAY.drift * DAY.step) lane = near;
-    }
-    q.x = Math.max(want, lane < last.length ? last[lane] + DAY.step : want);
-    q.lane = lane;
-    last[lane] = q.x;
+// чим станція: відмова, записала сесія, відповіла людина своїми словами, просто «готово»
+const stopKind = c => c.tone === "no" ? "no" : c.by === "ses" ? "ses" : c.said ? "you" : "done";
+// станція на смузі: куди натискати саму точку
+const stopAt = (q, x, y) => Object.assign(q, {x, y, hit: {x: x - DAY.step / 2, y: y - DAY.step / 2, w: DAY.step, h: DAY.step}});
+
+// день зліва направо: смуги лише тих годин, де щось закрито, кожна така широка, як найгустіша лінія в ній
+function across(day, groups, list, end, top) {
+  const hours = [...new Set(list.map(q => q.hour))].sort((a, b) => a - b);
+  const wide = hours.map(h => Math.max(DAY.least, ...groups.map(([, own]) => own.filter(q => q.hour === h).length)) * DAY.step + DAY.pad);
+  let x = end - wide.reduce((s, w) => s + w, 0), y = top + DAY.hours, left = x - 20;
+  const lefts = wide.map(w => (x += w) - w);
+  for (const [dir, own, waits] of groups) {
+    const low = own.length <= 2, at = y + (low ? DAY.low - 16 : DAY.tall - 34);
+    y += low ? DAY.low : DAY.tall;
+    hours.forEach((h, i) => {
+      const here = own.filter(q => q.hour === h);
+      here.forEach((q, j) => stopAt(q, lefts[i] + wide[i] - DAY.pad / 2 - (here.length - j) * DAY.step + DAY.step / 2, at));
+    });
+    const first = own[0].x, last = own[own.length - 1].x;
+    if (low) {  // підписи в ряд над лінією: праворуч від станцій, а коли там тісно, то ліворуч від них
+      const need = own.length * DAY.flat, before = last + 22 + need > end + 30, from = before ? first - 22 - need : last + 22;
+      own.forEach((q, i) => { q.tag = {x: from + i * DAY.flat, y: at - 25, w: DAY.flat - 14, h: 19, before}; });
+      left = Math.min(left, from - 8);
+    } else for (const q of own) q.tag = {x: q.x - 2, y: at - 14, len: DAY.lean};
+    day.lines.push({dir, count: own.length, waits, low,
+      track: {x: first, y: at - (low ? 3 : 5), w: end + 40 - first, h: low ? 6 : 10},
+      end: {x: end + 40, y: at - (low ? 17 : 20), w: DAY.tail - 48, h: low ? 34 : 40}});
   }
-  const limit = last.map(() => end);  // пізно ввечері не виїжджати за край: сусіди зліва поступаються
-  for (let i = list.length - 1; i >= 0; i--) {
-    const q = list[i];
-    q.x = Math.min(q.x, limit[q.lane]);
-    limit[q.lane] = q.x - DAY.step;
-  }
-  return last.length;
+  day.bands = hours.map((hour, i) => ({hour, odd: i % 2 === 1, x: lefts[i], y: top, w: wide[i], h: y - top}));
+  return {left, bottom: y};
 }
+
+// телефон: лінія стоїть сторч, новіші зверху; висота рядка з довжини тексту, довше обрізає сам підпис
+function upward(day, groups, x, w, top) {
+  let y = top;
+  for (const [dir, own, waits] of groups) {
+    const line = {dir, count: own.length, waits, low: false, end: {x: x + 14, y, w: w - 28, h: 40}};
+    y += 46;
+    const from = y;
+    for (const q of [...own].reverse()) {
+      const title = Math.min(2, Math.ceil(q.title.length / 38) || 1), told = q.kind === "you" ? q.said : q.kind === "no" ? "не буду" : q.kind === "done" ? "готово" : "";
+      const said = told ? Math.min(3, Math.ceil(told.length / 32)) : 0, h = 16 + title * 19 + said * 22 + 9;
+      stopAt(q, x + 22, y + 12);
+      q.hit = {x: x + 8, y, w: w - 14, h: h - 3};
+      q.text = {x: x + 44, y, w: w - 54, h: h - 6, title, said};
+      y += h;
+    }
+    line.track = {x: x + 18, y: from - 6, w: 8, h: y - from};
+    day.lines.push(line);
+    y += 14;
+  }
+  return y;
+}
+
 function daysBlock(data, o, right, top) {
-  const byDay = new Map([[o.today, []]]);
+  const byDay = new Map([[o.today, []]]), waits = new Map();
   for (const c of data.cards) {
-    const t = c.status === "done" && c.when && DIR.has(c.dir) && !DIR.get(c.dir).apart ? new Date(c.when) : null;  // окремі лінії не напрямки міста
+    if (c.status !== "done") { waits.set(c.dir, (waits.get(c.dir) || 0) + 1); continue; }
+    const t = c.when && DIR.has(c.dir) && !DIR.get(c.dir).apart ? new Date(c.when) : null;  // окремі лінії не напрямки міста
     if (!t || isNaN(t)) continue;
     const date = dayKey(t);
     if (!byDay.has(date)) byDay.set(date, []);
-    byDay.get(date).push({id: c.id, dir: c.dir, no: c.tone === "no", at: +t, date, hour: t.getHours() + t.getMinutes() / 60,
-      time: two(t.getHours()) + ":" + two(t.getMinutes())});
+    byDay.get(date).push({id: c.id, dir: c.dir, kind: stopKind(c), said: c.said || "",
+      title: o.skip && c.title.startsWith(o.skip) ? c.title.slice(o.skip.length) : c.title, at: +t, date,
+      hour: t.getHours(), time: two(t.getHours()) + ":" + two(t.getMinutes())});
   }
-  const w = o.narrow ? DAY.narrow : DAY.wide, x = right - w, days = [], dots = [], spots = new Map();
-  let y = top;
+  const row = o.narrow ? DAY.narrow : DAY.row, end = right - DAY.tail, days = [], dots = [], spots = new Map();
+  let y = top, leftmost = right - row;
   for (const date of [...byDay.keys()].sort().reverse()) {
     const list = byDay.get(date).sort((a, b) => a.at - b.at), open = o.open.has(date) ? o.open.get(date) : date === o.today;
-    const day = {date, today: date === o.today, open, count: list.length, head: {x, y, w, h: DAY.head}, lines: [], ticks: [], empty: null};
+    const day = {date, today: date === o.today, open, count: list.length, head: {x: right - row, y, w: row, h: DAY.head}, lines: [], bands: [], empty: null};
     days.push(day);
     if (!open) {
       for (const q of list) spots.set(q.id, day.head);
@@ -248,47 +281,25 @@ function daysBlock(data, o, right, top) {
       y += DAY.head + DAY.gap;
       continue;
     }
-    const groups = DIRS.map(d => [d.key, list.filter(q => q.dir === d.key)]).filter(g => g[1].length);
-    let cy = y + DAY.head;
-    if (o.narrow) {
-      for (const [dir, own] of groups) {
-        const line = {dir, count: own.length, label: {x: x + 18, y: cy, w: w - 30, h: 36}};
-        cy += 40;
-        for (const q of own) {
-          Object.assign(q, {x: x + 36, y: cy + DAY.tall / 2, hit: {x: x + 6, y: cy + 2, w: w - 12, h: DAY.tall - 4},
-            text: {x: x + 64, y: cy + 6, w: w - 76, h: DAY.tall - 10}});
-          cy += DAY.tall;
-        }
-        line.bar = {x: own[0].x - 4, y: own[0].y, w: 8, h: own[own.length - 1].y - own[0].y};
-        day.lines.push(line);
-        cy += 6;
-      }
-    } else {
-      // шкала дня: від першої закритої (парна година, не пізніше 16) до півночі, порожній день від восьмої
-      const from = list.length ? Math.min(16, 2 * Math.floor(Math.min(...list.map(q => q.hour)) / 2)) : 8, x0 = x + DAY.names, x1 = x + w - 36;
-      const at = hour => x0 + (x1 - x0) * (hour - from) / (24 - from), body = cy;
-      cy += DAY.axis;
-      for (const [dir, own] of groups) {
-        const lanes = lined(own, at, x1), high = Math.max(DAY.row, lanes * DAY.step + 14), mid = cy + high / 2;
-        for (const q of own) {
-          q.y = mid + (q.lane - (lanes - 1) / 2) * DAY.step;
-          q.hit = {x: q.x - DAY.step / 2, y: q.y - DAY.step / 2, w: DAY.step, h: DAY.step};
-        }
-        day.lines.push({dir, count: own.length, bar: {x: x0 - 14, y: mid - 4, w: x1 - x0 + 28, h: 8}, label: {x: x + 20, y: mid - 18, w: DAY.names - 48, h: 36}});
-        cy += high;
-      }
-      if (!list.length) cy += DAY.tall;
-      for (let hour = from, by = 24 - from > 10 ? 2 : 1; hour <= 24; hour += by) day.ticks.push({hour, x: at(hour), y: body, h: cy - body});
-    }
+    // зверху напрямок, де того дня найбільше; порівну: в порядку напрямків
+    const groups = DIRS.map(d => [d.key, list.filter(q => q.dir === d.key), waits.get(d.key) || 0]).filter(g => g[1].length)
+      .sort((a, b) => b[1].length - a[1].length);
+    let left = right - row, bottom = y + DAY.head;
     if (!list.length) {
-      day.empty = {x: x + 22, y: o.narrow ? cy : cy - DAY.tall, w: w - 44, h: DAY.tall};
-      if (o.narrow) cy += DAY.tall;
+      day.empty = {x: right - row + 22, y: bottom, w: row - 44, h: DAY.empty};
+      bottom += DAY.empty;
+    } else if (o.narrow) bottom = upward(day, groups, right - row, row, bottom);
+    else {
+      const laid = across(day, groups, list, end, bottom);
+      left = Math.min(left, laid.left);
+      bottom = laid.bottom;
     }
     for (const q of list) { dots.push(q); spots.set(q.id, q.hit); }
-    day.box = {x, y, w, h: cy + 10 - y};
+    day.box = {x: left, y, w: right - left, h: bottom + 10 - y};
+    leftmost = Math.min(leftmost, left);
     y += day.box.h + DAY.gap;
   }
-  return {rect: {x, y: top, w, h: y - DAY.gap - top}, narrow: o.narrow, today: o.today, days, dots, spots};
+  return {rect: {x: leftmost, y: top, w: right - leftmost, h: y - DAY.gap - top}, narrow: o.narrow, today: o.today, days, dots, spots};
 }
 
 const cover_ = rects => {  // найменший прямокутник довкола всіх

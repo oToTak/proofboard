@@ -162,25 +162,60 @@ path{fill:none;stroke-linejoin:round}
 .day-head.hot{border-color:var(--accent)}
 .days.narrow .day-head{gap:10px;padding:0 14px;font-size:24px}
 .days.narrow .day-head span{font-size:19px}
-.day-hour{transform:translateX(-50%);font-size:18px;line-height:24px;color:var(--hint)}
-.day-tick{margin-left:-1px;background:#e3e6e5}
 .day-empty{display:flex;align-items:center;font-size:21px;color:var(--hint)}
-.day-dir{display:flex;align-items:center;gap:9px;font-size:21px;font-weight:600;white-space:nowrap}
-.day-dir i{flex:none;padding:0 7px;border-radius:6px;background:var(--own);color:#fff;font-style:normal;font-size:17px;line-height:26px}
-.day-dir span{min-width:0;overflow:hidden;text-overflow:ellipsis}
-.day-dir small{margin-left:auto;font-size:18px;color:var(--hint)}
-.day-line{border-radius:4px;background:var(--own20)}
-.dot{width:28px;height:28px;margin:-14px 0 0 -14px;border:3px solid #14171a;border-radius:50%;background:var(--own)}
-.dot.no{border:6px solid var(--own);background:#fff}
-.dot.hot{box-shadow:0 0 0 4px var(--accent)}
-.dot.picked{box-shadow:0 0 0 7px var(--accent)}
-.dot-text{display:flex;align-items:center;font-size:18px;line-height:22px}
-.dot-text span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
-.dot-text b{margin-right:4px;color:var(--hint)}
-.dot.off,.dot-text.off,.day-line.off,.day-dir.off{opacity:.22}
+.d-band{border-radius:12px;padding-top:8px;text-align:center;font-size:24px;font-weight:700;line-height:1.3;color:var(--hint)}
+.d-band.odd{background:#eef0f1}
+.d-track{border-radius:5px;background:var(--own)}
+.d-end{display:flex;align-items:center;gap:10px;height:40px;padding:0 14px 0 8px;border:4px solid var(--own);border-radius:22px;background:#fff;white-space:nowrap}
+.d-end i{flex:none;min-width:30px;padding:0 5px;border-radius:7px;background:var(--own);color:#fff;font-style:normal;font-weight:700;font-size:15px;line-height:22px;text-align:center}
+.d-end b{min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:22px}
+.d-end small{font-size:18px;color:var(--hint)}
+.d-end em{flex:none;padding:1px 8px;border:2px solid var(--now-line);border-radius:8px;background:var(--now);font-style:normal;font-size:14px;font-weight:600;line-height:1.3}
+.d-end.small{height:34px;border-width:3px}
+.d-end.small b{font-size:18px}
+.d-end.small small{font-size:15px}
+.d-stop{z-index:2;width:22px;height:22px;margin:-11px 0 0 -11px;border:6px solid var(--own);border-radius:50%;background:#fff}
+.d-stop.you,.d-stop.done{width:28px;height:28px;margin:-14px 0 0 -14px;border:5px solid var(--fg);background:var(--own)}
+.d-stop.ses{width:18px;height:18px;margin:-9px 0 0 -9px;border-width:4px}
+.d-stop.no{width:28px;height:28px;margin:-14px 0 0 -14px;border:4px dashed #6c757e;background:#fff}
+.d-stop.no::after{content:"✕";position:absolute;inset:0;font:700 15px/20px system-ui,sans-serif;text-align:center;color:#6c757e}
+.d-stop.hot{box-shadow:0 0 0 4px var(--accent)}
+.d-stop.picked{box-shadow:0 0 0 7px var(--accent)}
+/* похилий підпис: росте з точки над станцією вгору праворуч, задовгий обрізається */
+.days>.d-lean{width:240px;height:0;transform-origin:0 0;transform:rotate(-44deg);white-space:nowrap}
+.d-lean span,.d-lean b{position:absolute;left:6px;max-width:234px;overflow:hidden;text-overflow:ellipsis;font-size:13.5px;line-height:15px}
+.d-lean span{bottom:-1px;color:var(--hint)}
+.d-lean.told span{bottom:12px}
+.d-lean b{bottom:-3px;font-size:14.5px}
+.d-lean.ses span{color:#8a929a}
+.d-lean.done span{color:var(--fg);font-weight:700}
+/* підпис лінії з однією-двома станціями: рядком над нею, без плашки, щоб на лінії не було нічого, крім кружечків */
+.d-flat{display:flex;gap:8px;align-items:center;height:19px;white-space:nowrap;font-size:13px;line-height:19px}
+.d-flat.before{justify-content:flex-end}
+.d-flat span{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--hint)}
+.d-flat b{flex:none;max-width:190px;overflow:hidden;text-overflow:ellipsis}
+.d-lean.no span,.d-flat.no span,.d-pin.no span{text-decoration:line-through}
+.d-lean.hot span,.d-lean.picked span,.d-flat.hot span,.d-flat.picked span,.d-pin.hot span,.d-pin.picked span{color:var(--accent)}
+.d-lean.picked b,.d-flat.picked b,.d-pin.picked b{color:var(--accent)}
+.no-named .d-lean,.no-named .d-flat,.no-named .d-pin{display:none}
+/* телефон: ті самі лінії сторч */
+.d-pin{font-size:15px;line-height:19px}
+.d-pin time{display:block;font-size:12px;line-height:14px;color:var(--hint)}
+.d-pin span,.d-pin b{display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden}
+.d-pin span{color:var(--hint)}
+.d-pin b{font-size:17px;line-height:22px}
+.d-pin.ses span{color:var(--fg)}
+.days.narrow .d-track{border-radius:4px}
+.off.d-stop,.off.d-lean,.off.d-flat,.off.d-pin,.off.d-track,.off.d-end{opacity:.22}
+#key .k-you{border:4px solid var(--fg);border-radius:50%;background:#8b949d}
+#key .k-ses{border:4px solid #8b949d;border-radius:50%;background:#fff}
+#key .k-no{border:2px dashed #6c757e;border-radius:50%;background:#fff}
+#key .k-you,#key .k-ses,#key .k-no{width:14px;height:14px}
+@media (max-width:860px){#key.kinds{flex-wrap:wrap;gap:6px 14px}#key.kinds span{white-space:nowrap}}
 #map[data-do=dot],#map[data-do=day]{cursor:pointer}
 #tip{position:fixed;z-index:9;max-width:360px;padding:8px 12px;border-radius:10px;background:#22272c;color:#fff;font-size:15px;line-height:1.35;pointer-events:none;box-shadow:0 4px 18px rgba(20,23,26,.35)}
 #tip small{display:block;color:#c3cad1}
+#tip span{display:block;margin-top:4px;color:#ffe39a}
 #tip b{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;overflow:hidden;font-weight:600}
 /* ---------- фільтри ---------- */
 button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}

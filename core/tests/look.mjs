@@ -129,14 +129,34 @@ try {
         const day = i < 30 ? 0 : i < 45 ? 1 : 2, t = noon(day);
         if (i < 14) t.setHours(14, 0); else if (i < 18) t.setHours(23, 58); else t.setHours(9 + i % 12, i * 7 % 60);
         c.status = "done"; c.when = t.toISOString(); c.tone = i % 9 === 4 ? "no" : "";
+        if (i % 4 === 0) c.said = "вигадана відповідь, досить довга, щоб не вміститись у підпис цілком";
+        if (i % 4 === 1) Object.assign(c, {by: "ses", said: "злито"});
       });
       Board.start(document.body, board, {days: true});
       globalThis.hit = Board.inside.hit;  // ним користується checks.js
-      const {inside} = Board, now = () => inside.current, dots = () => document.querySelectorAll(".dot").length, bad = lay => daysOverlaps(lay);
-      const out = {spots: now().days.spots.size, open: now().days.days.map(d => +d.open), dots: dots(), no: document.querySelectorAll(".dot.no").length, first: bad(now())};
+      const {inside} = Board, now = () => inside.current, dots = () => document.querySelectorAll(".d-stop").length, bad = lay => daysOverlaps(lay);
+      const out = {spots: now().days.spots.size, open: now().days.days.map(d => +d.open), dots: dots(), no: document.querySelectorAll(".d-stop.no").length, first: bad(now())};
+      const sorted = () => now().days.days.every(d => d.lines.every((l, i) => !i || d.lines[i - 1].count >= l.count));
+      // натиск на підпис відкриває ту саму картку, що й натиск на станцію
+      const onText = () => now().days.dots.filter(d => {
+        const t = d.text || d.tag, v = inside.view;
+        let x = t.x + (d.text ? 30 : 20), y = t.y + (d.text ? 20 : 9);
+        if (!d.text && "len" in t) { x = t.x + .7193 * 40 - .6947 * 6; y = t.y - .6947 * 40 - .7193 * 6; }
+        if (!d.text && t.before) x = t.x + t.w - 10;
+        inside.draw({k: 1, x: 200 - x, y: 200 - y});
+        const found = inside.targetAt(v.x + x, v.y + y);
+        return found.do !== "dot" || found.id !== d.id;
+      }).length;
+      inside.draw({k: 1, x: 0, y: 0});
+      out.look = stationsLook();
+      out.sorted = sorted();
+      out.missed = onText();
+      inside.draw({k: 1, x: 0, y: 0});
       const [, second] = now().days.days, city = JSON.stringify([...now().pos]);
       inside.act({do: "day", id: second.date});
       Object.assign(out, {both: dots(), second: bad(now()), still: JSON.stringify([...now().pos]) === city});
+      out.lookBoth = stationsLook();
+      out.sorted = out.sorted && sorted();
       const old = now().days.dots.find(d => d.date === second.date);
       inside.act({do: "dot", id: old.id});
       const title = () => (document.querySelector("#read:not([hidden]) h1") || {}).textContent, want = board.cards.find(c => c.id === old.id).title;
@@ -147,11 +167,12 @@ try {
       out.empty = [now().days.days.length, now().days.days[0].open, dots(), !!document.querySelector(".day-empty")];
       return out;
     })()`);
-    const clean = Object.values({...got.first, ...got.second}).every(n => !n);
+    const clean = [got.first, got.second, got.look, got.lookBoth].every(found => Object.values(found).every(n => !n));
     say(clean && got.spots === 50 && String(got.open) === "1,0,0" && got.dots === 30 && got.no === 3 && got.both === 45 && got.folded === 30,
-      `архів днями, ${screen}: сьогодні розгорнуте, решта згорнуті; крапок ${got.dots}, з учорашнім ${got.both}; ніщо не налазить` + (clean ? "" : " " + JSON.stringify([got.first, got.second])));
+      `архів днями, ${screen}: сьогодні розгорнуте, решта згорнуті; станцій ${got.dots}, з учорашнім ${got.both}; круглі, з підписами, не налазять` + (clean ? "" : " " + JSON.stringify([got.first, got.second, got.look, got.lookBoth])));
+    say(got.sorted && !got.missed, `архів днями, ${screen}: лінії за спаданням числа станцій; натиск на підпис влучає` + (got.sorted && !got.missed ? "" : " " + JSON.stringify([got.sorted, got.missed])));
     say(got.still && got.opened && got.afterFold && String(got.empty) === "1,true,0,true",
-      `архів днями, ${screen}: день розгортається, місто на місці; крапка відкриває картку; порожнє сьогодні розгорнуте` + (got.opened && got.afterFold ? "" : " " + JSON.stringify(got)));
+      `архів днями, ${screen}: день розгортається, місто на місці; станція відкриває картку; порожнє сьогодні розгорнуте` + (got.opened && got.afterFold ? "" : " " + JSON.stringify(got)));
   }
   if (original) for (const [name, board] of Object.entries(cases).filter(q => own(q[0]) && q[1].inbox)) for (const size of [[1920, 1080, false], [390, 780, true]]) {
     const seen = [];

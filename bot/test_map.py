@@ -119,13 +119,26 @@ class Map(unittest.TestCase):
         self.assertLessEqual({"3", "5"}, self.on_map())
 
     def test_closed_cards_carry_time_and_refusal(self):
-        """Архів днями бере час закриття з when, а відмову малює порожньою крапкою."""
+        """Архів днями бере час закриття з when, а відмову малює перекресленою станцією."""
         board.reply(self.db, "3 відмова: не треба", TODAY)
         board.reply(self.db, "1 1", TODAY)
         shown = self.cards()
         self.assertEqual((shown["3"]["status"], shown["3"].get("tone"), shown["1"].get("tone")), ("done", "no", None))
         self.assertTrue(shown["3"]["when"] and shown["1"]["when"])
         self.assertNotIn("when", shown["2"])
+
+    def test_closed_cards_tell_who_answered(self):
+        """Своя відповідь стає підписом станції, запис сесії позначено окремо, просте «готово» без підпису."""
+        board.reply(self.db, "1 свій: зробимо так", TODAY)
+        board.reply(self.db, "3 готово", TODAY)
+        shown = self.cards()
+        self.assertEqual((shown["1"].get("said"), shown["1"].get("by")), ("зробимо так", None))
+        self.assertEqual((shown["3"].get("said"), shown["3"].get("by"), shown["3"].get("tone")), (None, None, None))
+        for answer, said in (("готово (сесія)", "готово"), ("готово (сесія): злито", "злито"), (board.MISSED, "було зроблено раніше")):
+            self.db.execute("UPDATE cards SET answer=? WHERE id=3", (answer,))
+            self.db.commit()
+            shown = self.cards()
+            self.assertEqual((shown["3"].get("said"), shown["3"].get("by")), (said, "ses"))
 
     def test_places_only_grow(self):
         """Старі картки не рухаються: стартова укладка та сама, журнал лише дописується, місця проєктів ті самі."""

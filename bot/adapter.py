@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import re
 import sqlite3
 import sys
 from pathlib import Path
@@ -62,8 +63,7 @@ def content(db: sqlite3.Connection, today: dt.date) -> dict:
         card = {"id": str(n), "code": f"№{n}", "dir": keys[c["project"].casefold()], "title": _title(c),  # код той самий, що в боті
                 "status": "now" if n in ready else "done" if c["state"] in CLOSED else "open",
                 "part": " · ".join(filter(None, (c["kind"], c["time"]))), "text": "\n\n".join(_about(c)), "reports": said.get(n, [])}
-        if c["state"] == "refused":
-            card["tone"] = "no"  # в архіві днями це порожня крапка
+        card.update(_closed(c))
         if (first := min(chains[n])) in records:
             card["record"] = records[first]["id"]
         cards.append(card)
@@ -132,6 +132,28 @@ def _waits(db: sqlite3.Connection, live: list[sqlite3.Row]) -> dict[int, list[in
             if b["id"] in waits and b["id"] not in waits[c["id"]] and c["id"] not in ahead:
                 waits[c["id"]].append(b["id"])
     return waits
+
+
+def _closed(c: sqlite3.Row) -> dict:
+    """Чим станція в архіві днями: відмова, запис сесії чи своя відповідь (said). Просте «готово» без полів."""
+    if c["state"] not in CLOSED:
+        return {}
+    if c["state"] == "refused":
+        return {"tone": "no"}
+    answer = c["answer"].strip()
+    session = re.match(r"готово \(сесія\)(?::\s*(.*))?$", answer, re.S)
+    if session or answer == board.MISSED:
+        note = session[1] if session else "було зроблено раніше"
+        return {"by": "ses", "said": _line(note or "готово")}
+    if answer in ("", "готово"):
+        return {}
+    return {"said": _line(re.sub(r"^(свій:|\d+:)\s*", "", answer).replace(" (раджу)", ""))}
+
+
+def _line(text: str) -> str:
+    """Підпис в один рядок: повна відповідь і так є на картці."""
+    text = " ".join(text.split())
+    return text if len(text) <= 120 else text[:119].rstrip() + "…"
 
 
 def _title(c: sqlite3.Row) -> str:

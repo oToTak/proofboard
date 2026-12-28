@@ -185,9 +185,9 @@ function show(next) {
   page = next; last = text;
   if (!first) { Board.update(board); return; }
   Board.start(document.body, board, {
-    days: true,  // архів днями: крапка на кожну закриту картку
+    days: true,  // архів днями: лінія метро на кожен напрямок, станція на кожну закриту картку
     zones: {files: "Архів", town: "Проєкти", state: "Стан", apart: "Універ", watch: "Дивитись"},
-    texts: {states: {open: "ще чекає", now: "можна зараз", done: "закрито"}, nowMore: "", reports: "Відповіді", noReport: "Відповіді нема.",
+    texts: {stopSkip: "Занести в картки: ", states: {open: "ще чекає", now: "можна зараз", done: "закрито"}, nowMore: "", reports: "Відповіді", noReport: "Відповіді нема.",
       history: n => "Закриті картки: " + n},
     actions: card => extra[card.id] || (page.buttons[card.id] || []).map(b => ({text: b.text, ask: b.ask, run: own => send(card.id, b.say, own)})),
     add: {title: "Задача в цей проєкт", has: d => !d.apart && page.projects.includes(d.name), run: d => askTask(d.name)},
