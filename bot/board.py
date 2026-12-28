@@ -4,6 +4,7 @@
     python3 board.py add < cards.jsonl # додати чи оновити картки (по JSON на рядок)
     python3 board.py answers --after N # події відповідей після номера N, по JSON на рядок
     python3 board.py list [проєкт]
+    python3 board.py open [проєкт]    # незакриті картки з ключами, по JSON на рядок
 
 Тека даних: BOARD_HOME (типово ~/.board): board.db і config.json {"token": "...", "owner": <id чату власника>},
 за бажанням "port" (увімкнути сторінку web.py) і "url" (її адреса для кнопки в чаті).
@@ -11,6 +12,10 @@
 Картка: {"project", "key", "kind": "дія"|"питання", "text", "at": ISO-час, і за потреби "time", "after": [ключі],
 "next", "how", "options": [...], "from": "04.01" (не раніше), "due": "31.01" (строк), "done": "примітка",
 "removed": true}. Пара (project, key) одна: новіша картка оновлює стару; "done" закриває її з боку сесії.
+Закриту (зроблену чи відмовлену) картку новий текст не відкриває й не міняє: лише text "знову · …" або «N назад».
+"after": на кого картка чекає: "ключ" картки свого проєкту або "проєкт/ключ" іншого. Спершу шукається точний ключ у своєму
+проєкті, інакше рядок ділиться по першій «/»; регістр назви проєкту не важить. Картки ще нема: зв'язок пропускається і
+запрацює, коли вона з'явиться.
 База тут єдине місце правди: стан картки міняють лише власник у Telegram і події "done"/"removed".
 """
 
@@ -116,7 +121,14 @@ def upsert(db: sqlite3.Connection, card: dict) -> str:
         change(db, old, "done", "готово (сесія)" + (f": {note}" if note else ""), "")
         db.execute("UPDATE cards SET at=? WHERE id=?", (at, old["id"]))
         return "закрита"
-    new = {"kind": clean(card.get("kind")) or "дія", "text": clean(card.get("text"))[:600],
+    text = clean(card.get("text"))
+    again = re.match(r"знову\s*·\s*", text, re.I)
+    if again:
+        text = text[again.end():]
+    closed = bool(old) and old["state"] in ("done", "refused")
+    if closed and (not again or at <= answered_at(db, old["id"])):
+        return ""  # інакше та сама дія іншими словами стирала б відповідь власника
+    new = {"kind": clean(card.get("kind")) or "дія", "text": text[:600],
            "time": clean(card.get("time")), "next": clean(card.get("next"))[:200], "how": clean(card.get("how"))[:300],
            "after": json.dumps([clean(x).casefold() for x in card.get("after") or []], ensure_ascii=False),
            "options": json.dumps([clean(x) for x in card.get("options") or []], ensure_ascii=False),
@@ -127,7 +139,7 @@ def upsert(db: sqlite3.Connection, card: dict) -> str:
         db.execute(f"INSERT INTO cards(project, key, at, {', '.join(CONTENT)}) VALUES({','.join('?' * (len(CONTENT) + 3))})",
                    (project, key, at, *(new[c] for c in CONTENT)))
         return "нова"
-    changed = any(new[c] != old[c] for c in CONTENT) or old["state"] == "removed"
+    changed = closed or any(new[c] != old[c] for c in CONTENT) or old["state"] == "removed"
     db.execute(f"UPDATE cards SET at=?, {', '.join(c + '=?' for c in CONTENT)} WHERE id=?",
                (at, *(new[c] for c in CONTENT), old["id"]))
     if not changed:
@@ -136,6 +148,13 @@ def upsert(db: sqlite3.Connection, card: dict) -> str:
     if old["state"] != "open" and at > answered_at(db, old["id"]):
         db.execute("UPDATE cards SET state='open', answer='', until='' WHERE id=?", (old["id"],))
     return "оновлена"
+
+
+def unclosed(db: sqlite3.Connection, project: str = "") -> list[dict]:
+    """Щоб сесія знала свої ключі й не заводила ту саму дію вдруге."""
+    rows = db.execute("SELECT id, project, key, kind, text, state FROM cards"
+                      " WHERE state NOT IN ('done', 'refused', 'removed') ORDER BY id")
+    return [dict(r) for r in rows if not project or r["project"].casefold() == project.casefold()]
 
 
 def day(iso: str) -> str:
@@ -148,14 +167,23 @@ def is_open(card: sqlite3.Row, today: dt.date) -> bool:
     return card["state"] == "open" or (card["state"] == "later" and card["until"] <= today.isoformat())
 
 
+def referred(db: sqlite3.Connection, project: str, ref: str) -> sqlite3.Row | None:
+    """Картка за рядком з "after" картки проєкту project; None, якщо такої (ще) нема."""
+    own = db.execute("SELECT * FROM cards WHERE project=? AND key=?", (project, ref)).fetchone()
+    if own or "/" not in ref:
+        return own
+    name, key = ref.split("/", 1)  # ref уже в нижньому регістрі (upsert); кирилицю SQLite сам не зрівняє
+    rows = db.execute("SELECT * FROM cards WHERE key=? ORDER BY state='removed', id", (key,))
+    return next((r for r in rows if r["project"].casefold() == name), None)
+
+
 def previous(db: sqlite3.Connection, card: sqlite3.Row) -> list[sqlite3.Row]:
-    rows = (db.execute("SELECT * FROM cards WHERE project=? AND key=?", (card["project"], key)).fetchone()
-            for key in json.loads(card["after"] or "[]"))
-    return [r for r in rows if r and r["id"] != card["id"]]
+    rows = (referred(db, card["project"], ref) for ref in json.loads(card["after"] or "[]"))
+    return list({r["id"]: r for r in rows if r and r["id"] != card["id"]}.values())
 
 
 def blockers(db: sqlite3.Connection, card: sqlite3.Row) -> list[sqlite3.Row]:
-    """Попередні картки того самого проєкту, на які ще нема відповіді. Відмова не тримає наступну."""
+    """Попередні картки (свого чи іншого проєкту), на які ще нема відповіді. Відмова не тримає наступну."""
     return [r for r in previous(db, card) if r["state"] not in ("done", "refused", "removed")]
 
 
@@ -434,7 +462,7 @@ def report_closed(config: dict, cards: list) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=("run", "add", "answers", "list"))
+    ap.add_argument("command", choices=("run", "add", "answers", "list", "open"))
     ap.add_argument("project", nargs="?", default="")
     ap.add_argument("--after", type=int, default=0)
     a = ap.parse_args(argv)
@@ -446,9 +474,12 @@ def main(argv: list[str] | None = None) -> int:
     if a.command == "run":
         config = json.loads((home / "config.json").read_text(encoding="utf-8"))
         if config.get("port"):
-            import web  # тут, бо він сам бере board
+            try:
+                import web  # тут, бо він сам бере board
 
-            threading.Thread(target=web.serve(home, int(config["port"])).serve_forever, daemon=True).start()
+                threading.Thread(target=web.serve(home, int(config["port"])).serve_forever, daemon=True).start()
+            except Exception as e:  # зламана сторінка не спиняє бота
+                print(f"сторінка: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
         run(db, config)
     elif a.command == "add":
         done: dict[str, int] = {}
@@ -466,6 +497,9 @@ def main(argv: list[str] | None = None) -> int:
             report_closed(json.loads((home / "config.json").read_text(encoding="utf-8")), closed)
     elif a.command == "answers":
         for row in answers(db, a.after):
+            print(json.dumps(row, ensure_ascii=False))
+    elif a.command == "open":
+        for row in unclosed(db, a.project):
             print(json.dumps(row, ensure_ascii=False))
     else:
         print(listing(db, dt.date.today(), a.project))
