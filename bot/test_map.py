@@ -70,6 +70,7 @@ class Map(unittest.TestCase):
         self.assertEqual(self.cards()["1"]["status"], "done")
         self.assertEqual([(m["card"], m["project"]) for m in board.missed(self.db)], [(1, "demo")])
         board.reply(self.db, "1 назад", TODAY)
+        self.assertEqual([a["kind"] for a in board.entry.asks(self.db, 0)], [board.ANSWERED] * 2)
         self.assertEqual(board.missed(self.db), [])
 
     def test_entry_card_says_whether_it_is_there(self):

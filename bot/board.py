@@ -61,6 +61,7 @@ CONTENT = ("kind", "text", "time", "after", "next", "how", "place", "options", "
 NUMBERS = {"один": 1, "перший": 1, "два": 2, "другий": 2, "три": 3, "третій": 3, "чотири": 4, "четвертий": 4,
            "пʼять": 5, "пятий": 5}
 TASK = "задача"
+ANSWERED = "відповідь"  # запит компу: на дошці щойно відповіли, забери
 LINE = re.compile(r"^\s*(?:№\s*)?(\d+)\s*(?:[.:)—-]\s*)?(.*)$", re.S)
 LIMIT = 4000
 
@@ -402,6 +403,7 @@ def answer_line(db: sqlite3.Connection, n: int, rest: str, today: dt.date) -> st
             return f"❓ №{n}: нема що скасовувати."
         db.execute("UPDATE events SET undone=1 WHERE id=?", (last["id"],))
         change(db, card, last["prev_state"], last["prev_answer"], last["prev_until"], undone=1)
+        entry.queue(db, ANSWERED, card["project"])
         return f"↩️ №{n}: скасовано."
     try:
         state, answer, until = parse_answer(card, rest, today)
@@ -409,6 +411,7 @@ def answer_line(db: sqlite3.Connection, n: int, rest: str, today: dt.date) -> st
         return f"❓ №{n}: {e}"
     before = {c["id"] for c, _ in split_open(db, today)[1]}
     change(db, card, state, answer, until)
+    entry.queue(db, ANSWERED, card["project"])  # комп чекає на запити й забирає відповідь одразу, не чекаючи збору
     opened = [c for c in split_open(db, today)[0] if c["id"] in before]
     out = f"✅ №{n}: {answer}" + (f" (до {until})" if until else "")
     return out + "".join(f"\n   відкрилась {line(db, c)}" for c in opened)

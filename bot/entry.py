@@ -56,10 +56,15 @@ def alive(db: sqlite3.Connection, host: str, presence: bool, now: dt.datetime | 
     return seen
 
 
+def queue(db: sqlite3.Connection, kind: str, text: str, now: dt.datetime | None = None) -> int:
+    """Запит без коміту: для тих, хто вже всередині своєї транзакції."""
+    return db.execute("INSERT INTO asks(at, kind, text) VALUES(?,?,?)",
+                      ((now or _now()).isoformat(timespec="seconds"), kind, text)).lastrowid
+
+
 def ask(db: sqlite3.Connection, kind: str, text: str, now: dt.datetime | None = None) -> int:
     with db:
-        return db.execute("INSERT INTO asks(at, kind, text) VALUES(?,?,?)",
-                          ((now or _now()).isoformat(timespec="seconds"), kind, text)).lastrowid
+        return queue(db, kind, text, now)
 
 
 def status(db: sqlite3.Connection, now: dt.datetime | None = None) -> dict:
