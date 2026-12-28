@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -45,6 +46,11 @@ def label(home: Path) -> str:
         return ""
 
 
+def version() -> str:
+    """Відбиток коду сторінки: відкрита вкладка зі старим кодом по ньому перезавантажиться."""
+    return hashlib.sha256(b"".join(file.read_bytes() for file, _ in FILES.values())).hexdigest()[:12]
+
+
 def handler(home: Path):
     class Handler(BaseHTTPRequestHandler):
         def allowed(self) -> bool:
@@ -79,7 +85,7 @@ def handler(home: Path):
                 shown = adapter.page(db, dt.date.today())
             finally:
                 db.close()
-            self.give_json({**shown, "entry": label(home)})
+            self.give_json({**shown, "entry": label(home), "version": version()})
 
         def do_POST(self):
             # тіло читаємо навіть перед відмовою: з непрочитаним Windows рве з'єднання, і відповідь 403 губиться
@@ -103,7 +109,7 @@ def handler(home: Path):
                 shown = adapter.page(db, dt.date.today())
             finally:
                 db.close()
-            self.give_json({"said": said, "ok": bool(said) and not said.startswith("❓"), "page": {**shown, "entry": name}})
+            self.give_json({"said": said, "ok": bool(said) and not said.startswith("❓"), "page": {**shown, "entry": name, "version": version()}})
 
         def log_message(self, *args):
             pass

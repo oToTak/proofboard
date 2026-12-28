@@ -17,7 +17,7 @@
 за бажанням "port" (увімкнути сторінку web.py), "url" (її адреса для кнопки в чаті) і "entry" (напис кнопки входу).
 
 Картка: {"project", "key", "kind": "дія"|"питання", "text", "at": ISO-час, і за потреби "time", "after": [ключі],
-"next", "how", "options": [...], "from": "04.01" (не раніше), "due": "31.01" (строк), "done": "примітка",
+"next", "how" (може в кілька рядків), "where" (посилання, шлях чи програма), "options": [...], "from": "04.01" (не раніше), "due": "31.01" (строк), "done": "примітка",
 "removed": true}. Пара (project, key) одна: новіша картка оновлює стару; "done" закриває її з боку сесії.
 Закриту (зроблену чи відмовлену) картку новий текст не відкриває й не міняє: лише text "знову · …" або «N назад».
 "after": на кого картка чекає: "ключ" картки свого проєкту або "проєкт/ключ" іншого. Спершу шукається точний ключ у своєму
@@ -60,7 +60,7 @@ HELP = """Як відповідати (рядок на картку, можна 
 12  — картка повністю
 допомога  — ця памʼятка"""
 
-CONTENT = ("kind", "text", "time", "after", "next", "how", "options", "since", "due")
+CONTENT = ("kind", "text", "time", "after", "next", "how", "place", "options", "since", "due")  # place: поле "where" картки
 NUMBERS = {"один": 1, "перший": 1, "два": 2, "другий": 2, "три": 3, "третій": 3, "чотири": 4, "четвертий": 4,
            "пʼять": 5, "пятий": 5}
 LINE = re.compile(r"^\s*(?:№\s*)?(\d+)\s*(?:[.:)—-]\s*)?(.*)$", re.S)
@@ -83,6 +83,8 @@ def connect(path: str | Path) -> sqlite3.Connection:
         CREATE TABLE IF NOT EXISTS asks(
             id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, kind TEXT, text TEXT, taken TEXT);
     """)
+    if "place" not in {c["name"] for c in db.execute("PRAGMA table_info(cards)")}:  # база, заведена раніше
+        db.execute("ALTER TABLE cards ADD COLUMN place TEXT NOT NULL DEFAULT ''")
     return db
 
 
@@ -94,6 +96,11 @@ def now() -> str:
 
 def clean(value) -> str:
     return " ".join(str(value or "").split())
+
+
+def lines(value) -> str:
+    """Як clean, але рядки лишаються: у них буває команда, яку копіюють дослівно."""
+    return "\n".join(x.rstrip() for x in str(value or "").splitlines() if x.strip()).strip()
 
 
 def answered_at(db: sqlite3.Connection, card: int) -> str:
@@ -140,7 +147,8 @@ def upsert(db: sqlite3.Connection, card: dict) -> str:
     if closed and (not again or at <= answered_at(db, old["id"])):
         return ""  # інакше та сама дія іншими словами стирала б відповідь власника
     new = {"kind": clean(card.get("kind")) or "дія", "text": text[:600],
-           "time": clean(card.get("time")), "next": clean(card.get("next"))[:200], "how": clean(card.get("how"))[:300],
+           "time": clean(card.get("time")), "next": clean(card.get("next"))[:200], "how": lines(card.get("how"))[:1000],
+           "place": clean(card.get("where"))[:500],
            "after": json.dumps([clean(x).casefold() for x in card.get("after") or []], ensure_ascii=False),
            "options": json.dumps([clean(x) for x in card.get("options") or []], ensure_ascii=False),
            "since": card_date(card.get("from"), at), "due": card_date(card.get("due"), at)}
@@ -255,6 +263,8 @@ def details(db: sqlite3.Connection, n: int) -> str:
         out.append("Спершу: " + "; ".join(f"{w['id']} {w['text']}" for w in waits))
     if card["next"]:
         out.append("Далі: " + card["next"])
+    if card["place"]:
+        out.append("Де: " + card["place"])
     if card["how"]:
         out.append("Як: " + card["how"])
     if card["state"] != "open":

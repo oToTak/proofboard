@@ -216,6 +216,18 @@ class Door(unittest.TestCase):
         self.assertEqual(report["text"], "свій: " + own)
         self.assertEqual(self.ask("POST", data={"id": "1", "a": "свій", "own": "є" * 40_000})[0], 413)
 
+    def test_where_and_how_on_the_card(self):
+        how = "крок один\n  python x.py  --all"
+        db = board.connect(self.home / "board.db")
+        with db:
+            board.upsert(db, {**card("a"), "where": "https://example.org/a", "how": how})
+            board.upsert(db, {**card("b"), "where": "C:\\dir\\file.txt"})
+        db.close()
+        data = json.loads(self.ask(path="/board.json")[1])
+        texts = [c["text"] for c in data["board"]["cards"][1:]]
+        self.assertEqual(texts, [f"Де: https://example.org/a\n\nЯк:\n```\n{how}\n```", "Де:\n```\nC:\\dir\\file.txt\n```"])
+        self.assertRegex(data["version"], "^[0-9a-f]{12}$")
+
     def test_entry_button_on_the_page(self):
         press = lambda: json.loads(self.ask("POST", data={"id": "", "a": "entry"})[1])
         self.assertEqual(json.loads(self.ask(path="/board.json")[1])["entry"], "")

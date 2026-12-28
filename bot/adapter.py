@@ -117,11 +117,23 @@ def _waits(db: sqlite3.Connection, live: list[sqlite3.Row]) -> dict[int, list[in
     return waits
 
 
+def _copied(name: str, value: str) -> str:
+    """Підпис і блок, який можна скопіювати (команда, шлях)."""
+    body = "\n".join(x for x in value.splitlines() if not x.lstrip().startswith("```"))
+    return f"{name}:\n```\n{body}\n```"
+
+
 def _about(c: sqlite3.Row) -> list[str]:
     """Подробиці картки, абзац на кожну."""
-    return [f"{name}: {value}" for name, value in (
-        ("Не раніше", board.day(c["since"] or "")), ("Строк", board.day(c["due"] or "")), ("Як", c["how"]), ("Далі", c["next"]),
-        ("Відкладено до", c["state"] == "later" and board.day(c["until"])),
+    place, how = c["place"] or "", c["how"] or ""
+    pairs = (("Не раніше", board.day(c["since"] or "")), ("Строк", board.day(c["due"] or "")))
+    out = [f"{name}: {value}" for name, value in pairs if value]
+    if place:  # адреса стає посиланням; шлях чи назву програми браузер не відкриє, тож їх копіюють
+        out.append(f"Де: {place}" if place.startswith(("http://", "https://")) else _copied("Де", place))
+    if how:
+        out.append(_copied("Як", how))
+    return out + [f"{name}: {value}" for name, value in (
+        ("Далі", c["next"]), ("Відкладено до", c["state"] == "later" and board.day(c["until"])),
         ("Повернуто сесії", c["state"] == "unclear" and c["answer"])) if value]
 
 

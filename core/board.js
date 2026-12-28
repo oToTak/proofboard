@@ -142,9 +142,12 @@ function bodyOf(text = "") {
   const put = (type, value, joins) => {
     if (joins && last && last.type === type) last.items.push(value); else out.push(last = {type, items: [value]});
   };
-  for (const s of text.split("\n").map(x => x.trim())) {
-    const rest = s.replace(/^\S+\s*/, "");
-    if (!s) last = null;
+  let code = null;  // рядки між ``` беруться дослівно
+  for (const line of text.split("\n")) {
+    const s = line.trim(), rest = s.replace(/^\S+\s*/, "");
+    if (s.startsWith("```")) { if (code) code = null; else out.push({type: "code", items: code = []}); last = null; }
+    else if (code) code.push(line);
+    else if (!s) last = null;
     else if (/^#+ /.test(s)) put("h", rest);
     else if (/^\d+\. /.test(s)) put("ol", rest, true);
     else if (/^[-*] /.test(s)) put("ul", rest, true);
@@ -171,6 +174,15 @@ function rich(tag, cls, text) {  // **жирне** й адреси в текст
     const parts = s.split(/(https?:\/\/[^\s<>"]*[^\s<>".,;:!?)])/i).map((q, n) => n % 2 ? anchor(q, q) : q).filter(Boolean);
     if (i % 2) { const b = el("b"); b.append(...parts); e.append(b); } else e.append(...parts);
   });
+  return e;
+}
+// текст, який копіюють: команда чи шлях. Адреси всередині лишаються посиланнями
+function copied(text) {
+  const e = el("div", "copyable"), pre = el("pre"), b = el("button", "", "Копіювати");
+  pre.append(...text.split(/(https?:\/\/[^\s<>"]*[^\s<>".,;:!?)])/i).map((q, n) => n % 2 ? anchor(q, q) : q).filter(Boolean));
+  b.type = "button";
+  b.onclick = () => navigator.clipboard.writeText(text).then(() => { b.textContent = "Скопійовано"; }, () => getSelection().selectAllChildren(pre));
+  e.append(pre, b);
   return e;
 }
 function anchor(href, text) {
@@ -225,6 +237,7 @@ function taskLink(c) {
 }
 function blockOf({type, items}) {
   if (type === "h") return el("h2", "", items[0]);
+  if (type === "code") return copied(items.join("\n"));
   if (type === "p") return rich("p", "", items[0]);
   if (type === "ol" || type === "ul") { const e = el(type); e.append(...items.map(t => rich("li", "", t))); return e; }
   if (type === "verse") return el("div", "verse", items.join("\n"));

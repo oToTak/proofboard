@@ -16,7 +16,7 @@ NAME = {"type": "string", "minLength": 1}
 TEXT = {"type": "string"}
 TEXTS = {"type": "array", "items": TEXT}
 WHEN = {"type": "string", "description": "час ISO 8601"}
-MARKDOWN = {"type": "string", "description": "Markdown: ## заголовок, списки, > вірш, | таблиця |, **жирне**; своє: "
+MARKDOWN = {"type": "string", "description": "Markdown: ## заголовок, списки, > вірш, | таблиця |, **жирне**, ``` код з кнопкою копіювання; своє: "
             "[[id запису]] речення (прив'язка), ! фраза, ![підпис](фото), [назва](https…) де лежить"}
 
 

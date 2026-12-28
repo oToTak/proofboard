@@ -34,7 +34,10 @@ function note(text, card) {  // card: яку картку можна тут же
 }
 said.onclick = e => { if (e.target !== undo) said.hidden = true; };
 
+// код на сервері оновили: старий із новими даними може впасти й мовчки лишитись старим, тож беремо сторінку заново
+const outdated = next => Boolean(page) && next.version !== page.version && (location.reload(), true);
 function show(next) {
+  if (outdated(next)) return;
   const text = JSON.stringify(next);
   if (text === last) return;
   const first = !page;
