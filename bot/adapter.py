@@ -60,7 +60,28 @@ def content(db: sqlite3.Connection, today: dt.date) -> dict:
             card["record"] = records[first]["id"]
         cards.append(card)
     return {"dirs": dirs, "people": [], "cards": cards, "records": list(records.values()), "inbox": None,
-            "links": [{"a": str(a), "b": str(b), "t": "d"} for a, before in waits.items() for b in before]}
+            "links": [{"a": str(a), "b": str(b), "t": "d"} for a, before in (waits | _decor(db, live, waits)).items()
+                      for b in before]}
+
+
+def _decor(db: sqlite3.Connection, live: list[sqlite3.Row], waits: dict[int, list[int]]) -> dict[int, list[int]]:
+    """Лінії лише для ока: kv "decor" це [[раніша, пізніша], …]. Нічого не блокують і не йдуть в архів.
+
+    Тільки між відкритими картками різних напрямків; пару, що замкнула б коло, пропускаємо."""
+    row = db.execute("SELECT v FROM kv WHERE k='decor'").fetchone()
+    open_ = {c["id"]: c["project"].casefold() for c in live if c["state"] not in CLOSED}
+    drawn = {n: list(before) for n, before in waits.items()}
+    for a, b in json.loads(row["v"]) if row else []:
+        if a not in open_ or b not in open_ or open_[a] == open_[b] or a in drawn[b]:
+            continue
+        ahead, queue = {a}, [a]
+        while queue:
+            more = set(drawn.get(queue.pop(), ())) - ahead
+            ahead |= more
+            queue += more
+        if b not in ahead:
+            drawn[b].append(a)
+    return drawn
 
 
 def _waits(db: sqlite3.Connection, live: list[sqlite3.Row]) -> dict[int, list[int]]:

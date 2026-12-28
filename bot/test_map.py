@@ -54,6 +54,14 @@ class Map(unittest.TestCase):
         self.assertIn("Далі: підписки", shown["cards"][1]["text"])
         self.assertEqual(self.cards(dt.date(2030, 5, 12))["4"]["status"], "now")
 
+    def test_decor_lines_block_nothing(self):
+        before = self.page()["board"]
+        with self.db:
+            self.db.execute("INSERT INTO kv VALUES('decor', '[[1, 3], [3, 1], [1, 2], [1, 99]]')")
+        after = self.page()["board"]
+        self.assertEqual(after["links"], before["links"] + [{"a": "3", "b": "1", "t": "d"}])
+        self.assertEqual([c["status"] for c in after["cards"]], [c["status"] for c in before["cards"]])
+
     def test_chain_goes_to_archive_whole_and_returns(self):
         self.page()
         board.reply(self.db, "1 1", TODAY)
