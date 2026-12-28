@@ -15,6 +15,7 @@ from pathlib import Path
 import adapter
 import board
 import entry
+import watch
 
 HERE = Path(__file__).resolve().parent
 CORE = HERE.parent / "core"
@@ -54,7 +55,7 @@ def shown(db) -> dict:
     # "collector": збиралка хоч раз озивалась, тож є кому виконати «Оновити»
     return {**adapter.page(db, dt.date.today()), "projects": board.projects(db),
             "collector": bool(entry.hosts(db)), "refreshed": entry.last_refresh(db),
-            "health": entry.last_health(db)}
+            "health": entry.last_health(db), "watch": watch.listing(db)}
 
 
 def label(home: Path) -> str:
@@ -126,6 +127,8 @@ def handler(home: Path):
                     more["ask"], said = entry.refresh(db)
                 elif data.get("a") == "entry":  # та сама кнопка, що й у боті
                     said = entry.press(db, name, dt.datetime.now(dt.timezone.utc)) if name else ""
+                elif data.get("a") == "watch":
+                    said = watch.mark(db, data.get("id", ""), data.get("mark", ""), data.get("own", ""))
                 elif data.get("a") == "task":
                     said = task(db, data.get("id", ""), data.get("own", ""))
                 else:

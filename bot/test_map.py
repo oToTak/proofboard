@@ -268,6 +268,24 @@ class Door(unittest.TestCase):
         self.assertEqual(sorted(got), ["london", "pc"])
         self.assertEqual((got["london"]["items"][0]["state"], len(got["london"]["items"][0]["note"])), ("bad", 120))
 
+    def test_watch_list_and_marks(self):
+        data = lambda: json.loads(self.ask(path="/board.json")[1])["watch"]
+        self.assertEqual(data(), [])
+        db = board.connect(self.home / "board.db")
+        self.addCleanup(db.close)
+        self.assertTrue(board.watch.put(db, [{"без": "назви"}]))
+        self.assertEqual(board.watch.put(db, [{"title": "Перший фільм", "date": "2030-05-01"}, {"title": "Другий"}]), "")
+        first = data()[0]["key"]
+        status, _ = self.ask("POST", data={"a": "watch", "id": first, "mark": "liked", "own": " добре "})
+        self.assertEqual(status, 200)
+        self.assertEqual((data()[0]["mark"], data()[0]["text"]), ("liked", "добре"))
+        self.assertIn("❓", board.watch.mark(db, "нема", "no", ""))
+        self.assertIn("❓", board.watch.mark(db, first, "чуже", ""))
+        board.watch.put(db, [{"title": "Другий"}])  # оцінене не губиться, коли випало зі списку
+        self.assertEqual([(i["title"], i["mark"]) for i in data()], [("Другий", ""), ("Перший фільм", "liked")])
+        board.watch.mark(db, first, "", "")
+        self.assertEqual([i["title"] for i in data()], ["Другий"])
+
     def test_task_from_the_page_field(self):
         post = lambda project, own: json.loads(self.ask("POST", data={"id": project, "a": "task", "own": own})[1])
         db = board.connect(self.home / "board.db")

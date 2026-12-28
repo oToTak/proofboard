@@ -32,6 +32,20 @@ border-radius:12px;background:#22272c;color:#fff;font-size:16px;line-height:1.35
 #health li small{display:block;color:#59636b;font-weight:400}
 #health li.bad small{color:#b3261e;font-weight:600}
 #health li time{flex:none;color:#59636b;font-size:13px}
+#health,#watch{width:min(560px,calc(100vw - 20px))}
+#watch{max-height:calc(100dvh - 20px);box-sizing:border-box;margin:auto;padding:16px;border:0;border-radius:16px;box-shadow:0 8px 40px rgba(20,23,26,.35);color:#14171a;background:#fff}
+#watch::backdrop{background:rgba(20,23,26,.35)}
+#watch header{display:flex;justify-content:space-between;align-items:center;font-size:20px;font-weight:700}
+#watch header button{width:40px;height:40px;font-size:26px;line-height:1}
+#watch h3{margin:16px 0 4px;font-size:15px;color:#59636b}
+#watch details{border-top:1px solid #e3e7e9}
+#watch summary{cursor:pointer;padding:9px 0;font-size:16px;font-weight:600}
+#watch summary small{display:block;color:#59636b;font-size:13px;font-weight:400}
+#watch summary em{float:right;margin-left:8px;color:#59636b;font-size:13px;font-style:normal;font-weight:600}
+#watch textarea{width:100%;box-sizing:border-box;padding:8px;border:1px solid #cfd5d8;border-radius:10px;font:inherit;resize:vertical}
+#watch .row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 12px}
+#watch .row button{padding:0 14px;border:1px solid #cfd5d8;border-radius:999px;font-size:15px;font-weight:600;line-height:38px}
+#watch .row button.on{border-color:#14171a;background:#14171a;color:#fff}
 #task{width:min(620px,calc(100vw - 20px));max-height:calc(100dvh - 20px);box-sizing:border-box;margin:auto;padding:16px;border:0;border-radius:16px;box-shadow:0 8px 40px rgba(20,23,26,.35);color:#14171a;background:#fff}
 #task::backdrop{background:rgba(20,23,26,.35)}
 #task header{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;font-size:20px;font-weight:700}
@@ -58,6 +72,10 @@ border-radius:12px;background:#22272c;color:#fff;font-size:16px;line-height:1.35
 </dialog>
 <dialog id="health" aria-label="Стан">
   <header>Стан<button type="button" class="shut" title="Закрити">×</button></header>
+  <div></div>
+</dialog>
+<dialog id="watch" aria-label="Дивитись">
+  <header>Дивитись<button type="button" class="shut" title="Закрити">×</button></header>
   <div></div>
 </dialog>
 <script>
@@ -119,8 +137,8 @@ const opener = text => onPc && /^[A-Za-z]:[\\/][^\n"*?<>|]*$/.test(text) ? "boar
 const outdated = next => Boolean(page) && next.version !== page.version && (location.reload(), true);
 function show(next) {
   if (outdated(next)) return;
-  const text = JSON.stringify({...next, health: null});  // сам стан карту не перемальовує
-  if (page) { page.health = next.health; paintHealth(); }
+  const text = JSON.stringify({...next, health: null, watch: null});  // стан і список карту не перемальовують
+  if (page) { page.health = next.health; page.watch = next.watch; paintHealth(); paintWatch(); }
   if (text === last) return;
   const first = !page;
   page = next; last = text;
@@ -134,13 +152,18 @@ function show(next) {
     opener,
   });
   const more = document.createElement("button");
-  more.type = "button"; more.textContent = "+ задача";
+  more.type = "button"; more.title = "Нова задача";
+  more.append("+", Object.assign(document.createElement("span"), {className: "word", textContent: " задача"}));
   more.onclick = () => askTask();
   if (page.collector) document.getElementById("tools").prepend(refreshButton());
   document.getElementById("tools").prepend(more);
   healthButton.type = "button"; healthButton.onclick = () => { asked = performance.now(); healthDialog.showModal(); };
   document.getElementById("tools").prepend(healthButton);
-  paintHealth();
+  watchButton.type = "button"; watchButton.title = "Що подивитись";
+  watchButton.append("▶", Object.assign(document.createElement("span"), {className: "word", textContent: " Дивитись"}));
+  watchButton.onclick = () => { asked = performance.now(); watchDialog.showModal(); };
+  document.getElementById("tools").prepend(watchButton);
+  paintHealth(); paintWatch();
   if (page.entry) {  // кнопка входу поруч із «Уся дошка»
     const b = document.createElement("button");
     b.type = "button"; b.textContent = page.entry;
@@ -194,6 +217,52 @@ function paintHealth() {
 healthDialog.querySelector(".shut").onclick = () => healthDialog.close();
 healthDialog.addEventListener("click", e => { if (performance.now() - asked < 400) { e.preventDefault(); e.stopPropagation(); } }, true);
 
+/* Що подивитись: список від того, хто радить, і мій відгук на кожен тайтл */
+const watchDialog = document.getElementById("watch"), watchButton = document.createElement("button");
+const VERDICTS = {no: "Не хочу", liked: "Зайшло", disliked: "Не зайшло"};
+const drafts = {}, opened = new Set();
+let painted = "";
+function paintWatch() {
+  const items = page.watch || [];
+  watchButton.hidden = !items.length;
+  const state = JSON.stringify(items);
+  if (state === painted || watchDialog.contains(document.activeElement) && document.activeElement.tagName === "TEXTAREA") return;
+  painted = state;
+  const block = item => {
+    const box = document.createElement("details"), head = document.createElement("summary"), text = document.createElement("textarea");
+    const row = document.createElement("div");
+    box.open = opened.has(item.key);
+    box.ontoggle = () => box.open ? opened.add(item.key) : opened.delete(item.key);
+    const tag = VERDICTS[item.mark] || (item.text ? "є відгук" : "");
+    if (tag) head.append(Object.assign(document.createElement("em"), {textContent: tag}));
+    head.append(item.title);
+    const about = [item.note, item.date && "радили " + item.date.split("-").reverse().slice(0, 2).join(".")].filter(Boolean).join(" · ");
+    if (about) head.append(Object.assign(document.createElement("small"), {textContent: about}));
+    text.rows = 2; text.placeholder = "Відгук, хоч після кількох серій"; text.value = drafts[item.key] ?? item.text;
+    text.oninput = () => { drafts[item.key] = text.value; };
+    row.className = "row";
+    const press = (label, mark, on) => {
+      const b = Object.assign(document.createElement("button"), {type: "button", textContent: label, className: on ? "on" : ""});
+      b.onclick = async () => {
+        b.disabled = true; text.blur(); document.activeElement.blur();
+        const failed = await send(item.key, "watch", text.value, {mark});
+        if (failed) { b.disabled = false; alert(failed); } else delete drafts[item.key];
+      };
+      row.append(b);
+    };
+    for (const [mark, label] of Object.entries(VERDICTS)) press(label, item.mark === mark ? "" : mark, item.mark === mark);
+    press("Записати відгук", item.mark, false);
+    box.append(head, text, row);
+    return box;
+  };
+  const fresh = items.filter(i => !i.mark).sort((a, b) => b.date.localeCompare(a.date)), done = items.filter(i => i.mark);
+  const parts = fresh.map(block);
+  if (done.length) parts.push(Object.assign(document.createElement("h3"), {textContent: "Вже сказав: " + done.length}), ...done.map(block));
+  watchDialog.querySelector("div").replaceChildren(...parts);
+}
+watchDialog.querySelector(".shut").onclick = () => watchDialog.close();
+watchDialog.addEventListener("click", e => { if (performance.now() - asked < 400) { e.preventDefault(); e.stopPropagation(); } }, true);
+
 // «Оновити»: збиралка (на компі, а як він мовчить, на сервері) забирає запит і звітує; чекаємо на звіт
 function refreshButton() {
   const b = document.createElement("button"), word = document.createElement("span");
@@ -221,16 +290,16 @@ async function reportFor(n) {
   }
 }
 // відповідь це той самий рядок, що й у боті; повертає текст помилки або нічого
-async function send(id, say, own = "") {
+async function send(id, say, own = "", extra = {}) {
   let answer;
-  try { answer = await fetch("./", {method: "POST", body: new URLSearchParams({id, a: say, own})}); }
+  try { answer = await fetch("./", {method: "POST", body: new URLSearchParams({id, a: say, own, ...extra})}); }
   catch { return "Нема зв'язку. Спробуй ще раз."; }
   if (!answer.ok) return "Сервер не прийняв відповідь: " + answer.status;
   const got = await answer.json();
   if (!got.ok) return got.said;
   if (got.ask) ticket = got.ask;
   show(got.page);
-  note(got.said, say === "назад" || say === "task" ? null : id);  // id порожній: кнопка входу, скасовувати нема чого
+  if (say !== "watch") note(got.said, say === "назад" || say === "task" ? null : id);  // id порожній: кнопка входу, скасовувати нема чого
 }
 async function load() {
   try {
@@ -238,7 +307,7 @@ async function load() {
     if (!answer.ok) throw new Error(answer.status);
     const next = await answer.json();
     if (!page || !(Board.busy() || dialog.open)) show(next);
-    if (page) paintHealth();  // «мовчить» залежить і від часу
+    if (page) { paintHealth(); paintWatch(); }  // «мовчить» залежить і від часу
   } catch (e) { if (!page) note("Дошка не завантажилась (" + e.message + "). Онови сторінку."); }
 }
 addEventListener("DOMContentLoaded", load);
