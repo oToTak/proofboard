@@ -30,9 +30,9 @@ REPORT = shape("id", id=ID, who=WHO, when=WHEN, text=TEXT, link={"type": "string
 DIR = shape("key name", key=KEY, name=NAME, color={"type": "string", "pattern": "#[0-9a-fA-F]{6}", "description": "#rrggbb"},
             mark={"type": "string", "pattern": r"\S{1,3}", "description": "дві букви для коду карток"},
             ideas={**TEXTS, "description": "пункти, ще не задачі"},
-            # власне місце в місті; зазвичай не давати: його вибирає й пам'ятає ядро
-            side={"type": "string", "enum": ["top", "bottom", "left", "right", "centre"]}, place={"type": "integer"},
-            cols={"type": "integer"}, spine={"type": "string", "enum": ["east", "west"]})
+            # власне місце в кільці (side разом із place), тоді вся дошка кільцем; зазвичай не давати: місце вибирає й пам'ятає ядро
+            side={"type": "string", "enum": ["top", "bottom", "left", "right", "centre"]}, place={"type": "integer", "minimum": 0},
+            cols={"type": "integer", "minimum": 1}, spine={"type": "string", "enum": ["east", "west"]})
 PERSON = shape("id name", id={"type": ["integer", "string"]}, name=NAME, photo={"type": "string", "description": "адреса фото"})
 CARD = shape("id dir title status", id=ID, dir=KEY, title=NAME,
              status={"type": "string", "enum": ["open", "now", "done"], "description": "біла, жовта, зелена"}, who=WHO,
@@ -73,6 +73,8 @@ def misfit(value, schema: dict, where: str = "") -> str:
             return f"{where}: не може бути порожнім"
         if "pattern" in schema and not re.fullmatch(schema["pattern"], value):
             return f"{where}: «{value}» не підходить під {schema['pattern']}"
+    if "minimum" in schema and value < schema["minimum"]:
+        return f"{where}: не менше ніж {schema['minimum']}"
     if isinstance(value, list) and "items" in schema:
         return next(filter(None, (misfit(v, schema["items"], f"{where}[{i}]") for i, v in enumerate(value))), "")
     if isinstance(value, dict) and "properties" in schema:
@@ -100,6 +102,14 @@ def check(content: dict) -> list[str]:
         out.append("dirs: ключ «ring» зайнятий розкладкою")
     names = [" ".join(d["name"].split()).casefold() for d in content["dirs"]]
     out += [f"dirs: назва «{n}» двічі" for n in dict.fromkeys(names) if names.count(n) > 1]
+    seats = [(d.get("side"), d.get("place")) for d in content["dirs"] if "side" in d or "place" in d]
+    for side, place in dict.fromkeys(seats):
+        if side is None or place is None:
+            out.append("dirs: side і place даються лише разом")
+        elif seats.count((side, place)) > 1:
+            out.append(f"dirs: місце {side} {place} двічі")
+        elif place >= {"left": 1, "right": 1, "centre": 2}.get(side, 1000):
+            out.append(f"dirs: місця {side} {place} нема")
     known = {kind: set(list_) for kind, list_ in ids.items()}
 
     def lost(where: str, kind: str, *wanted) -> None:

@@ -1,0 +1,215 @@
+"""Карта: дані з board.db, сталі місця, вхід на сторінку. python -m unittest discover -s bot"""
+
+import datetime as dt
+import http.client
+import json
+import tempfile
+import threading
+import unittest
+import urllib.parse
+from pathlib import Path
+
+import adapter
+import board
+import web
+
+TODAY = dt.date(2030, 5, 10)
+
+
+def card(key, project="demo", **extra):
+    return {"project": project, "key": key, "text": f"картка {key}", "at": "2030-05-01T10:00:00", **extra}
+
+
+class Map(unittest.TestCase):
+    def setUp(self):
+        self.db = board.connect(":memory:")
+        self.add(card("cv", kind="питання", options=["Python", "інше"]))                    # 1
+        self.add(card("site", after=["cv"], next="підписки", time="10 хв"))                 # 2
+        self.add(card("лист", project="Інший проєкт"))                                      # 3
+        self.add(card("voice", project="Інший проєкт", **{"from": "12.05", "due": "31.05"}))  # 4
+
+    def add(self, row):
+        with self.db:
+            board.upsert(self.db, row)
+
+    def page(self, today=TODAY):
+        page = adapter.page(self.db, today)
+        self.assertEqual(adapter.core.check(adapter.content(self.db, today)), [])
+        return page
+
+    def cards(self, today=TODAY):
+        return {c["id"]: c for c in self.page(today)["board"]["cards"]}
+
+    def on_map(self):
+        kept = json.loads(self.db.execute("SELECT v FROM kv WHERE k='places'").fetchone()["v"])["cards"]
+        return {i for i, c in kept.items() if c["freed"] is None}
+
+    def test_projects_states_and_arrows(self):
+        shown = self.page()["board"]
+        self.assertEqual([d["name"] for d in shown["dirs"][:2]], ["demo", "Інший проєкт"])
+        self.assertEqual(len(shown["dirs"]), 2)
+        self.assertEqual({c["id"]: c["status"] for c in shown["cards"]}, {"1": "now", "2": "open", "3": "now", "4": "open"})
+        self.assertEqual(shown["links"], [{"a": "2", "b": "1", "t": "d"}])
+        self.assertEqual(shown["cards"][1]["code"], "№2")
+        self.assertIn("Далі: підписки", shown["cards"][1]["text"])
+        self.assertEqual(self.cards(dt.date(2030, 5, 12))["4"]["status"], "now")
+
+    def test_chain_goes_to_archive_whole_and_returns(self):
+        self.page()
+        board.reply(self.db, "1 1", TODAY)
+        self.assertEqual(self.cards()["1"]["status"], "done")
+        self.assertEqual(self.on_map(), {"1", "2", "3", "4"})
+        board.reply(self.db, "2 готово, усе", TODAY)
+        shown = self.page()["board"]
+        self.assertEqual(self.on_map(), {"3", "4"})
+        record, = shown["records"]
+        self.assertEqual((record["id"], record["title"]), ("r1", "картка site"))
+        self.assertLess(record["text"].index("1: Python"), record["text"].index("готово: усе"))
+        board.reply(self.db, "2 назад", TODAY)
+        self.assertEqual(self.page()["board"]["records"], [])
+        self.assertEqual(self.on_map(), {"1", "2", "3", "4"})
+
+    def test_new_card_after_closed_one_brings_it_back(self):
+        board.reply(self.db, "3 відмова: не треба", TODAY)
+        self.page()
+        self.assertNotIn("3", self.on_map())
+        self.add(card("далі", project="Інший проєкт", after=["лист"]))
+        self.assertEqual(self.cards()["5"]["status"], "now")
+        self.assertLessEqual({"3", "5"}, self.on_map())
+
+    def test_places_only_grow(self):
+        """Старі картки не рухаються: стартова укладка та сама, журнал лише дописується, місця проєктів ті самі."""
+        before = self.page()["board"]
+        self.assertEqual(self.page()["board"], before)
+        self.add(card("нова", after=["site"]))
+        self.add(card("перша", project="третій"))
+        board.reply(self.db, "3 готово", TODAY)
+        after = self.page()["board"]
+        self.assertEqual(after["start"], before["start"])
+        self.assertEqual(after["log"][:len(before["log"])], before["log"])
+        self.assertGreater(len(after["log"]), len(before["log"]))
+        seats = [{d["key"]: (d["side"], d["place"], d["color"], d["mark"]) for d in b["dirs"]} for b in (before, after)]
+        self.assertEqual(seats[1]["p1"], seats[0]["p1"])
+        self.assertEqual(seats[1]["p3"], seats[0]["p3"])
+
+    def test_rows_from_sessions_never_break_the_map(self):
+        for bad in (card("a", after=["b", "a", "нема", "b"]), card("b", after=["c"]), card("c", after=["a"]),
+                    card("x", project="DEMO", text="# <b>злий</b> [[r1]] **"), card("y", project="??"), card("z", project="?!")):
+            self.add(bad)
+        links = {(q["a"], q["b"]) for q in self.page()["board"]["links"]}
+        self.assertEqual(len(links), 3)  # 2→1 і дві з трьох по колу
+        self.assertEqual(sum(d["name"].casefold() == "demo" for d in self.page()["board"]["dirs"]), 1)
+        self.add(card("a", removed=True, at="2030-05-02T00:00:00"))
+        self.assertNotIn("5", self.cards())
+
+    def lines(self):
+        """Зв'язки між напрямками: (хто чекає, на кого)."""
+        shown = self.page()["board"]
+        area = {c["id"]: c["dir"] for c in shown["cards"]}
+        return [(q["a"], q["b"]) for q in shown["links"] if q["t"] == "d" and area[q["a"]] != area[q["b"]]]
+
+    def test_link_between_projects_moves_nothing(self):
+        before = self.page()["board"]
+        self.add(card("лист", project="Інший проєкт", after=["DEMO/site"], at="2030-05-02T00:00:00"))  # 3 чекає на 2
+        after = self.page()["board"]
+        self.assertEqual(self.lines(), [("3", "2")])
+        self.assertEqual({c["id"]: c["status"] for c in after["cards"]}["3"], "open")
+        self.assertEqual((after["start"], after["log"]), (before["start"], before["log"]))
+        for part in ("code", "dir"):
+            self.assertEqual([c[part] for c in after["cards"]], [c[part] for c in before["cards"]])
+
+    def test_link_to_a_card_that_comes_later(self):
+        self.add(card("далі", project="Інший проєкт", after=["сад/ключ"]))     # 5
+        self.assertEqual((self.lines(), self.cards()["5"]["status"]), ([], "now"))
+        self.add(card("ключ", project="Сад"))                                   # 6
+        self.assertEqual((self.lines(), self.cards()["5"]["status"]), ([("5", "6")], "open"))
+
+    def test_each_project_archives_its_own_chain(self):
+        self.add(card("далі", project="Інший проєкт", after=["лист", "demo/site"]))  # 5
+        self.page()
+        board.reply(self.db, "1 1\n2 готово", TODAY)
+        shown = self.page()["board"]
+        self.assertEqual(self.on_map(), {"3", "4", "5"})  # свій ланцюжок demo пішов, хоч на нього чекав інший проєкт
+        self.assertEqual({c["id"]: c["status"] for c in shown["cards"]}["5"], "open")  # ще чекає на свою 3
+        board.reply(self.db, "3 готово\n5 готово", TODAY)
+        records = {r["id"]: (r["dir"], dict(r["facts"])["Картки"]) for r in self.page()["board"]["records"]}
+        self.assertEqual(records, {"r1": ("p1", "№1, №2"), "r3": ("p3", "№3, №5")})
+        self.assertEqual(self.on_map(), {"4"})
+
+    def test_circle_across_projects_never_breaks_the_map(self):
+        self.add(card("x", after=["інший проєкт/y"]))                  # 5
+        self.add(card("y", project="Інший проєкт", after=["demo/x"]))  # 6
+        self.assertEqual(len(self.lines()), 1)
+
+    def test_empty_and_crowded(self):
+        self.assertEqual(adapter.page(board.connect(":memory:"), TODAY)["board"]["cards"], [])
+        for n in range(20):
+            self.add(card("k", project=f"проєкт {n}"))
+            self.page()
+        self.assertFalse([d for d in self.page()["board"]["dirs"] if d["key"].startswith("free")])
+
+    def test_buttons_are_bot_answers(self):
+        say = lambda n: [b["say"] for b in self.page()["buttons"][n]]
+        self.assertEqual(say("1"), ["1", "2", "пізніше завтра", "відмова", "свій"])
+        self.assertEqual(say("2")[0], "готово")
+        for n, buttons in self.page()["buttons"].items():
+            for b in buttons:
+                got = web.answer(self.db, {"id": n, "a": b["say"], "own": "слово" if b.get("ask") else ""}, TODAY)
+                self.assertIn("✅", got)
+                self.assertIn("назад", say(n))
+                self.assertIn("↩️", web.answer(self.db, {"id": n, "a": "назад"}, TODAY))
+
+
+class Door(unittest.TestCase):
+    """Вхід: лише свій комп'ютер, заголовок від tailscale і своя сторінка."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home = Path(folder.name)
+        db = board.connect(self.home / "board.db")
+        with db:
+            board.upsert(db, card("cv"))
+        db.close()
+        self.start()
+
+    def start(self):
+        self.server = web.serve(self.home, 0)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def ask(self, method="GET", path="/", login=True, data=None, **headers):
+        link = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=10)
+        self.addCleanup(link.close)
+        link.request(method, path, urllib.parse.urlencode(data or {}), {**({"Tailscale-User-Login": "owner"} if login else {}), **headers})
+        answer = link.getresponse()
+        return answer.status, answer.read().decode("utf-8")
+
+    def test_only_owner(self):
+        self.assertEqual(self.server.server_address[0], "127.0.0.1")
+        for path in (*web.FILES, "/board.json", "/board.db"):
+            self.assertEqual(self.ask(path=path, login=False)[0], 403, path)
+        self.assertEqual(self.ask("POST", login=False, data={"id": "1", "a": "готово"})[0], 403)
+        self.assertEqual(self.ask("POST", data={"id": "1", "a": "готово"}, Origin="https://evil.example")[0], 403)
+        self.assertEqual(json.loads(self.ask(path="/board.json")[1])["board"]["cards"][0]["status"], "now")
+
+    def test_files(self):
+        for path in web.FILES:
+            self.assertEqual(self.ask(path=path)[0], 200, path)
+        for path in ("/board.db", "/config.json", "/../bot/board.py", "/core/data.py"):
+            self.assertEqual(self.ask(path=path)[0], 404, path)
+
+    def test_answer_from_card_and_restart(self):
+        origin = f"http://127.0.0.1:{self.server.server_port}"
+        got = json.loads(self.ask("POST", data={"id": "1", "a": "готово"}, Origin=origin)[1])
+        self.assertTrue(got["ok"])
+        self.assertEqual(got["said"], "✅ №1: готово")
+        self.assertFalse(json.loads(self.ask("POST", data={"id": "9", "a": "готово"})[1])["ok"])
+        before = self.ask(path="/board.json")[1]
+        self.start()
+        self.assertEqual(self.ask(path="/board.json")[1], before)
+
+
+if __name__ == "__main__":
+    unittest.main()

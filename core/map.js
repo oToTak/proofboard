@@ -4,13 +4,22 @@
 const BoardMap = (() => {
 const DIRS = [], DIR = new Map();                // напрямки з даних; i: котрий за порядком
 
-/* ================= МІСТО: напрямки й кільце вулиць. Бік, місце в ряду й ширина кожного напрямку приходять у даних.
-   Від карток не залежить; єдиний виняток: коли двоє посередині переповнюються вниз, нижня половина міста відступає на ряд ================= */
+/* ================= МІСТО. Місце й ширина кожного напрямку приходять у даних (places.py); порожнє місце чекає на свій
+   напрямок, тож новий чи прибраний напрямок решти не рухає. Міст два:
+   кільце (12–14 напрямків): три ряди й кільце вулиць. Від карток не залежить; єдиний виняток: коли двоє посередині
+   переповнюються вниз, нижня половина міста відступає на ряд;
+   квартали (будь-скільки, у даних є street): по два ряди невисоких площ уздовж кожної вулиці, між вулицями проспекти.
+   Переросла площа запас свого ряду: вулиці нижче відступають ================= */
+const CITY = {top: [3, 3, 4, 3], left: [4], centre: [2, 2], right: [4], bottom: [3, 4, 3, 3]};  // колонок у місцях за порядком; те саме, що SEATS у places.py
 const W = 168, H = 92, GX = 32, GY = 45;         // картка; GX: тут стрілки ланцюжків; GY: вулиця під кожним рядом
 const PAD = 24, SPINE = 60, TITLE = 84, LIST = 108; // SPINE: смуга головної вулиці; TITLE: смуга назви, вона вміщує назву й здалеку; LIST: «Ще не задачі»
-const ROWS = 3, AVE = 104, GAP = 36;             // рядів у напрямку, місце під вулицю кільця, проміжок між сусідами
+const ROWS = 3, AVE = 104, GAP = 36, MID = 100;  // рядів у напрямку, місце під вулицю кільця, проміжок між сусідами й між двома посередині
 const SX = W + GX, SY = H + GY;
 const DH = TITLE + ROWS * SY + LIST + 6;
+const SLOT = 2 * SX - GX + PAD + SPINE, BLOCK = 3; // квартали: ширина одного місця (дві колонки) і скільки місць від проспекту до проспекту
+const WAY = 140;                                   // квартали: ширина вулиці й проспекту, поруч уміщається 18 ліній
+const ROOM = TITLE + 2 * SY + 6, YARD = 56;        // висота, яку ряд має від початку, і проміжок між вулицями різних кварталів
+const rowsOf = d => d.street === undefined ? ROWS : 1;  // рядів у площі від початку
 const faceAt = (p, low) => ({x: p.x + W - 30, y: p.y + (low ? 0 : -10), w: 38, h: 38});  // аватарка над правим верхнім кутом картки
 // архів напрямку: рамка з його боку міста, у ній картки записів
 const REC_H = 136, REC_GAP = 14, ARCH_GAP = 56, SIDE_W = 340;     // ARCH_GAP: від напрямку до архіву; SIDE_W: колонка архіву ліворуч і праворуч
@@ -26,48 +35,72 @@ const widthOf = d => d.cols * SX - GX + PAD + SPINE;
 const vertical = axis => axis === "west" || axis === "east";
 
 const cities = new Map();
-const rowOf = side => DIRS.filter(d => d.side === side).sort((a, b) => a.place - b.place).map(d => d.key);
 function cityFor(rows) {  // rows: на скільки рядів виріс центр
   if (cities.has(rows)) return cities.get(rows);
-  const box = new Map(), drop = rows * SY;
-  const set = (key, x, y, more = 0) => {
-    const d = DIR.get(key), w = widthOf(d), west = d.spine === "west";
-    box.set(key, {key, x, y, w, h: DH + more, ox: x + (west ? SPINE : PAD), oy: y + TITLE, spine: west ? x + SPINE / 2 : x + w - SPINE / 2});
-    return w;
+  const box = new Map(), gate = new Map(), drop = rows * SY, midY = DH + AVE, lowY = 2 * midY + drop;
+  // ряд напрямків зліва направо від x; повертає, де він скінчився
+  const row = (side, x, y, gap = GAP, more = 0) => {
+    const own = DIRS.filter(d => d.side === side), free = CITY[side].flatMap((cols, place) => own.some(d => d.place === place) ? [] : [{cols, place}]);
+    for (const d of [...own, ...free].sort((a, b) => a.place - b.place)) {
+      const w = widthOf(d), west = d.spine === "west";
+      if (d.key) box.set(d.key, {key: d.key, x, y, w, h: DH + more, ox: x + (west ? SPINE : PAD), oy: y + TITLE, spine: west ? x + SPINE / 2 : x + w - SPINE / 2});
+      x += w + gap;
+    }
+    return x - gap;
   };
-  // поки місту потрібні обидва боки й двоє посередині; менше напрямків навчимо пізніше
-  if (["left", "right"].some(s => rowOf(s).length !== 1) || rowOf("centre").length !== 2 || !rowOf("top").length)
-    throw new Error("Місту потрібні напрямки: один ліворуч, один праворуч, двоє посередині й хоч один згори.");
-  const row = (keys, y) => { let x = 0; for (const k of keys) x += set(k, x, y) + GAP; return x - GAP; };
-  const width = row(rowOf("top"), 0), midY = DH + AVE, lowY = 2 * (DH + AVE) + drop;
-  const [left] = rowOf("left"), [right] = rowOf("right"), [inWest, inEast] = rowOf("centre");
-  row(rowOf("bottom"), lowY);
-  set(left, 0, midY);
-  set(right, width - widthOf(DIR.get(right)), midY);
-  const axis = {top: DH + AVE / 2, low: lowY - AVE / 2, west: widthOf(DIR.get(left)) + AVE / 2, east: width - widthOf(DIR.get(right)) - AVE / 2};
-  set(inWest, axis.west + AVE / 2, midY, drop);
-  set(inEast, axis.east - AVE / 2 - widthOf(DIR.get(inEast)), midY, drop);
+  row("top", 0, 0);
+  row("bottom", 0, lowY);
+  const west = row("left", 0, midY) + AVE / 2, east = row("centre", west + AVE / 2, midY, MID, drop) + AVE / 2;
+  row("right", east + AVE / 2, midY);
+  const axis = {top: midY - AVE / 2, low: lowY - AVE / 2, west, east};
   // в'їзд: на якій вулиці кільця й де саме
-  const gate = new Map();
   for (const b of box.values()) {
-    const side = DIR.get(b.key).side;
+    const {side, place} = DIR.get(b.key);
     gate.set(b.key, side === "top" ? {axis: "top", at: b.spine} : side === "bottom" ? {axis: "low", at: b.spine}
-      : {axis: side === "right" || b.key === inEast ? "east" : "west", at: b.oy + H / 2 + (side === "centre" ? 0 : SY)});
+      : {axis: side === "right" || side === "centre" && place ? "east" : "west", at: b.oy + H / 2 + (side === "centre" ? 0 : SY)});
   }
-  const city = {box, axis, gate, width, height: lowY + DH};
+  const city = {box, axis, gate, width: Math.max(0, ...[...box.values()].map(b => b.x + b.w)), height: Math.max(DH, ...[...box.values()].map(b => b.y + b.h))};
   cities.set(rows, city);
   return city;
+}
+
+// квартали. cells: де стоять картки; від них залежить лише висота рядів
+const slotX = place => place * (SLOT + GAP) + Math.floor((place + 1) / BLOCK) * (WAY - GAP);
+const heightOf = (d, rows) => TITLE + rows * SY + ((d.ideas || []).length ? LIST : 0) + 6;
+function streetsFor(cells) {
+  const box = new Map(), gate = new Map(), axis = {}, last = Math.max(...DIRS.map(d => d.street));
+  const high = d => heightOf(d, 1 + Math.max(0, ...[...cells.get(d.key).values()].map(p => layer(d, p.c, p.r))));
+  const row = (street, side) => DIRS.filter(d => d.street === street && d.side === side);
+  let y = 0;
+  for (let s = 0; s <= last; s++) {
+    if (s) y += WAY + YARD + Math.max(ROOM, ...row(s - 1, "bottom").map(high)) + Math.max(ROOM, ...row(s, "top").map(high));
+    axis["h" + s] = y + ROOM + WAY / 2;
+    for (const side of ["top", "bottom"]) for (const d of row(s, side)) {
+      const x = slotX(d.place), slots = Math.ceil(d.cols / 2), w = slots * (SLOT + GAP) - GAP, h = heightOf(d, 1), top = y + ROOM + (side === "top" ? -h : WAY);
+      const west = d.spine === "west";
+      box.set(d.key, {key: d.key, x, y: top, w, h, ox: west ? x + SPINE : x + w - SPINE - d.cols * SX + GX,
+        oy: side === "top" ? y + ROOM - 6 - SY : top + TITLE, spine: west ? x + SPINE / 2 : x + w - SPINE / 2});
+      gate.set(d.key, {axis: "h" + s, at: box.get(d.key).spine});
+    }
+  }
+  const list = [...box.values()], width = Math.max(...list.map(b => b.x + b.w));
+  for (let p = BLOCK - 1; p === BLOCK - 1 || slotX(p) < width; p += BLOCK) axis["v" + p] = slotX(p) - WAY / 2;
+  return {box, axis, gate, width, height: Math.max(...list.map(b => b.y + b.h))};
 }
 
 // якими вулицями кільця їхати між двома напрямками: коротшим боком. Залежить лише від самих напрямків
 const ROUND = ["top", "east", "low", "west"];
 const trips = new Map();
-function trip(from, to) {
-  if (DIR.get(from).i > DIR.get(to).i) return [...trip(to, from)].reverse();
+function trip(from, to, city) {  // city: лише для кварталів
+  if (DIR.get(from).i > DIR.get(to).i) return [...trip(to, from, city)].reverse();
   const id = from + " " + to;
   if (trips.has(id)) return trips.get(id);
-  const {gate, axis} = cityFor(0), a = gate.get(from), b = gate.get(to);
+  const {gate, axis} = city || cityFor(0), a = gate.get(from), b = gate.get(to);
   let best = null;
+  if (city) {  // квартали: спільною вулицею або найближчим проспектом
+    const far = k => Math.abs(a.at - axis[k]) + Math.abs(b.at - axis[k]);
+    best = {list: a.axis === b.axis ? [a.axis] : [a.axis, Object.keys(axis).filter(k => k[0] === "v").reduce((m, k) => far(k) < far(m) ? k : m), b.axis]};
+  } else
   for (const step of [1, 3]) {
     const list = [a.axis];
     while (list[list.length - 1] !== b.axis) list.push(ROUND[(ROUND.indexOf(list[list.length - 1]) + step) % 4]);
@@ -92,22 +125,22 @@ function layer(d, c, r) {
   if (d.side === "top") return Math.max(0, -r);
   if (d.side === "left") return Math.max(0, -c);
   if (d.side === "right") return Math.max(0, c - d.cols + 1);
-  return Math.max(0, r - ROWS + 1);
+  return Math.max(0, r - rowsOf(d) + 1);
 }
 // шлях від картки вулицями до в'їзду
 function toGate(d, c, r) {
   const along = fromSpine(d, c) * SX + W / 2;
-  const down = d.side === "top" ? (ROWS - 1 - r) * SY : d.side === "bottom" ? r * SY : Math.abs(r - (d.side === "centre" ? 0 : 1)) * SY;
+  const down = d.side === "top" ? (rowsOf(d) - 1 - r) * SY : d.side === "bottom" ? r * SY : Math.abs(r - (d.side === "centre" ? 0 : 1)) * SY;
   return along + down;
 }
 // усі місця, від найзручніших; extra: скільки шарів назовні дозволено
 function places(d, extra) {
   const out = [];
   const c0 = d.side === "left" ? -extra : 0, c1 = d.cols - 1 + (d.side === "right" ? extra : 0);
-  const r0 = d.side === "top" ? -extra : 0, r1 = ROWS - 1 + (d.side === "bottom" || d.side === "centre" ? extra : 0);
+  const r0 = d.side === "top" ? -extra : 0, r1 = rowsOf(d) - 1 + (d.side === "bottom" || d.side === "centre" ? extra : 0);
   const sideways = d.side === "left" || d.side === "right";
   for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
-    const u = fromSpine(d, c), v = d.side === "top" ? ROWS - 1 - r : r;
+    const u = fromSpine(d, c), v = d.side === "top" ? rowsOf(d) - 1 - r : r;
     out.push({c, r, rank: sideways ? u * 100 + Math.abs(r - 1) * 10 + r : v * 100 + u});
   }
   return out.sort((a, b) => a.rank - b.rank);
@@ -159,7 +192,9 @@ const packed = new Map();
 function pack(d, cards, links, weight) {
   const memo = d.key + "|" + cards.map(c => c.id + (weight.get(c.id) || 0)).join();
   if (packed.has(memo)) return packed.get(memo);
-  const all = blocks(cards, links, d.cols), multi = all.filter(b => b.length > 1), single = all.filter(b => b.length === 1).map(b => b[0].id);
+  // ліворуч і праворуч площа росте лише вбік: ланцюжок, вищий за неї, лягає окремими картками
+  const tall = b => (d.side === "left" || d.side === "right") && b.some(x => x.r >= ROWS);
+  const all = blocks(cards, links, d.cols).flatMap(b => tall(b) ? b.map(x => [{...x, c: 0, r: 0}]) : [b]), multi = all.filter(b => b.length > 1), single = all.filter(b => b.length === 1).map(b => b[0].id);
   single.sort((a, b) => (weight.get(b) || 0) - (weight.get(a) || 0));
   const cost = (id, p) => (weight.get(id) || 0) * toGate(d, p.c, p.r) / SX;
   let best = null, tries = 0;
@@ -238,22 +273,49 @@ function fill(d, data, weight) {
 /* ================= ЛІНІЇ: кожен сильний зв'язок між напрямками належить лінії одного з двох ================= */
 const strong = l => l.t !== "w";
 const TIP = 12;                                  // довжина вістря стрілки
+const TRIES = 800;                               // скільки перестановок ліній пробуємо на одну розкладку
 const STEP = 10, THICK = 6;                      // крок між паралельними лініями й стала товщина лінії
 
-// найменший набір напрямків, чиї лінії покривають усі зв'язки (перебір), за рівності: з більшими вузлами
-const covers = new Map();
+// найменший набір напрямків, чиї лінії покривають усі зв'язки; за рівності: з більшими вузлами, далі з меншими номерами.
+// Напрямки, між якими зв'язків нема, рахуємо окремо. У кожній купі беремо найбільший вузол a і пробуємо обидва кінці:
+// або a, або всі його сусіди. low: менше вже не вийде, бо стільки лишилось зв'язків без спільних кінців
+const covers = new Map(), COVERS = 20000;
 function cover(pairs) {
   const id = pairs.map(p => p.join("-")).join();
   if (covers.has(id)) return covers.get(id);
-  const degree = DIRS.map(d => pairs.filter(p => p.includes(d.i)).length);
-  let best = null;
-  for (let set = 0; set < 1 << DIRS.length; set++) {
-    if (!pairs.every(([a, b]) => set >> a & 1 || set >> b & 1)) continue;
-    const inside = DIRS.filter(d => set >> d.i & 1), size = inside.length, sum = inside.reduce((s, d) => s + degree[d.i], 0);
-    if (!best || size < best.size || size === best.size && sum > best.sum) best = {size, sum, list: inside.map(d => d.key)};
+  const degree = DIRS.map(d => pairs.filter(p => p.includes(d.i)).length), near = DIRS.map(() => new Set()), list = new Set();
+  for (const [a, b] of pairs) { near[a].add(b); near[b].add(a); }
+  const heap = new Map();  // напрямок → купа
+  for (const d of DIRS) if (degree[d.i] && !heap.has(d.i)) for (const queue = [d.i]; queue.length;) {
+    const a = queue.pop();
+    if (!heap.has(a)) { heap.set(a, d.i); queue.push(...near[a]); }
   }
-  covers.set(id, best.list);
-  return best.list;
+  for (const h of new Set(heap.values())) {
+    const own = [...new Map(pairs.filter(p => heap.get(p[0]) === h).map(p => [p.join(), p])).values()];
+    let best = null, tries = 0;
+    const go = set => {
+      if (best && ++tries > COVERS) return;  // межа кроків, а не часу: в усіх вийде те саме
+      const open = own.filter(([a, b]) => !set.has(a) && !set.has(b)), busy = new Set();
+      let low = set.size;
+      for (const [a, b] of open) if (!busy.has(a) && !busy.has(b)) { busy.add(a).add(b); low++; }
+      if (best && low > best.size) return;
+      if (open.length) {
+        const left = new Map();
+        for (const p of open) for (const i of new Set(p)) left.set(i, (left.get(i) || 0) + 1);
+        const a = [...left].reduce((m, q) => q[1] > m[1] ? q : m)[0];
+        go(new Set([...set, a]));
+        if (!near[a].has(a)) go(new Set([...set, ...near[a]]));
+        return;
+      }
+      const size = set.size, sum = [...set].reduce((s, i) => s + degree[i], 0), no = [...set].sort((a, b) => b - a);
+      const first = () => { const i = no.findIndex((v, n) => v !== best.no[n]); return i >= 0 && no[i] < best.no[i]; };
+      if (!best || size < best.size || size === best.size && (sum > best.sum || sum === best.sum && first())) best = {size, sum, no, set};
+    };
+    go(new Set());
+    for (const i of best.set) list.add(i);
+  }
+  covers.set(id, DIRS.filter(d => list.has(d.i)).map(d => d.key));
+  return covers.get(id);
 }
 // link → лінія. Нові зв'язки сідають на наявні лінії, тому старі кольори сталі
 function linesOf(data, byId, home) {
@@ -278,6 +340,16 @@ function linesOf(data, byId, home) {
 function spread(list, room) {
   const step = Math.min(STEP, room / Math.max(1, list.length));
   return new Map(list.map((k, i) => [k, (i - (list.length - 1) / 2) * step]));
+}
+// те саме для вулиці кварталів: лінії, що їдуть різними її кінцями, ділять одну смугу
+function share(list, spans, room) {
+  const lane = new Map();
+  for (const k of list) {
+    const [lo, hi] = spans.get(k);
+    lane.set(k, 1 + Math.max(-1, ...[...lane].filter(([q]) => spans.get(q)[0] < hi + 90 && lo < spans.get(q)[1] + 90).map(q => q[1])));
+  }
+  const most = Math.max(0, ...lane.values()), step = Math.min(STEP, room / (most + 1));
+  return new Map([...lane].map(([k, n]) => [k, (n - most / 2) * step]));
 }
 // вулиця під рядом карток: під картками лишаємо місце на вістря стрілок, над картками на аватарки, решту ділять лінії. Відступи від середини вулиці
 function lanes(list) {
@@ -314,13 +386,19 @@ function pieces(paths) {
   return [...seen.values()];
 }
 function tangle(paths) {
-  const all = pieces(paths), up = all.filter(s => s.v), flat = all.filter(s => !s.v), points = new Set();
-  for (const v of up) for (const h of flat)
-    if (v.line !== h.line && v.at > h.lo && v.at < h.hi && h.at > v.lo && h.at < v.hi) points.add([v.line, h.line, v.at, h.at].join());
+  const all = pieces(paths).sort((a, b) => a.at - b.at), up = all.filter(s => s.v), flat = all.filter(s => !s.v), points = new Set();
+  for (const v of up) {
+    let i = 0;
+    for (let end = flat.length; i < end;) { const m = i + end >> 1; if (flat[m].at > v.lo) end = m; else i = m + 1; }
+    for (; i < flat.length && flat[i].at < v.hi; i++) {
+      const h = flat[i];
+      if (v.line !== h.line && v.at > h.lo && v.at < h.hi) points.add([v.line, h.line, v.at, h.at].join());
+    }
+  }
   let merged = 0;
-  for (const list of [up, flat]) for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+  for (const list of [up, flat]) for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length && list[j].at - list[i].at < THICK; j++) {
     const a = list[i], b = list[j];
-    if (a.line !== b.line && Math.abs(a.at - b.at) < THICK && Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo) > 1) merged++;
+    if (a.line !== b.line && Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo) > 1) merged++;
   }
   return {crossings: points.size, merged};
 }
@@ -345,8 +423,8 @@ function layout(data) {
     for (const id of [l.a, l.b]) weight.set(id, (weight.get(id) || 0) + 1);
 
   const filled = new Map(DIRS.map(d => [d.key, fill(d, data, weight)]));
-  const grown = Math.max(0, ...rowOf("centre").flatMap(k => [...filled.get(k).values()].map(p => layer(DIR.get(k), p.c, p.r))));
-  const city = cityFor(grown), pos = new Map(), areas = [];
+  const grown = Math.max(0, ...DIRS.filter(d => d.side === "centre").flatMap(d => [...filled.get(d.key).values()].map(p => layer(d, p.c, p.r))));
+  const blocky = DIRS.length > 0 && DIRS.every(d => d.street !== undefined), city = blocky ? streetsFor(filled) : cityFor(grown), pos = new Map(), areas = [];
   for (const d of DIRS) {
     const box = city.box.get(d.key), cells = filled.get(d.key), mine = new Map();
     for (const [id, p] of cells) {
@@ -356,25 +434,35 @@ function layout(data) {
     // напрямок росте лише назовні: в'їзд і вулиці кільця не міняються
     const all = [...mine.values()], west = d.spine === "west";
     const x0 = west ? box.x : Math.min(box.x, ...all.map(p => p.x - PAD)), x1 = west ? Math.max(box.x + box.w, ...all.map(p => p.x + W + PAD)) : box.x + box.w;
-    const y0 = Math.min(box.y, ...all.map(p => p.y - TITLE)), y1 = Math.max(box.y + box.h, ...all.map(p => p.y + SY + LIST + 6));
+    const more = blocky && !(d.ideas || []).length ? 0 : LIST, above = blocky && d.side === "top";  // квартали: смуга пунктів, лише коли вони є, і завжди з боку, куди площа росте
+    const y0 = Math.min(box.y, ...all.map(p => p.y - TITLE - (above ? more : 0))), y1 = Math.max(box.y + box.h, ...all.map(p => p.y + SY + (above ? 0 : more) + 6));
     const rect = {x: x0, y: y0, w: x1 - x0, h: y1 - y0};
     const inner = {x: west ? x0 + SPINE : x0 + PAD, w: rect.w - SPINE - PAD};
+    const left = above ? x0 + PAD : inner.x;  // під назвою верхньої площі вулиці нема, тож назві вся ширина
     areas.push({dir: d, box, cells, pos: mine, rect,
-      label: {x: inner.x, y: y0, w: d.side === "bottom" ? inner.w : x1 - 12 - inner.x, h: TITLE - 18}, list: {x: inner.x, y: y1 - 6 - LIST, w: inner.w, h: LIST}});
+      label: {x: left, y: y0, w: d.side === "bottom" ? inner.w : x1 - 12 - left, h: TITLE - 18}, list: {x: inner.x, y: above ? y0 + TITLE - 12 : y1 - 6 - more, w: inner.w, h: more}});
   }
   // архіви одразу за напрямками, назовні. Доросте напрямок, відступають усі архіви з того боку. Доросте архів, напрямки стоять
   const edge = {top: Math.min(0, ...areas.map(a => a.rect.y)), left: Math.min(0, ...areas.map(a => a.rect.x)),
     bottom: Math.max(city.height, ...areas.map(a => a.rect.y + a.rect.h)), right: Math.max(city.width, ...areas.map(a => a.rect.x + a.rect.w))};
-  const recs = new Map(), middle = rowOf("centre");
+  const recs = new Map(), files = {x: edge.left - ARCH_GAP, y: edge.top, w: 0};  // files: квартали, архіви ліворуч стовпчиками, від міста назовні
+  const shownSlips = (data.inbox || []).slice(0, SLIPS_MAX), slipRows = Math.min(SLIPS, shownSlips.length);
+  const trayHigh = HEAD.across + (slipRows ? slipRows * (REC_H + REC_GAP) : 74), under = data.inbox ? edge.top + trayHigh + GAP : edge.top;  // квартали: нерозібрані згори, архіви під ними
+  files.y = under;
   for (const area of areas) {
     const {dir: d, box} = area, own = texted(data).filter(r => r.dir === d.key), n = own.length;
     if (!n) { area.arch = null; continue; }
-    const across = d.side === "top" || d.side === "bottom", west = d.side === "left" || d.key === middle[0], head = across ? HEAD.across : HEAD.side;
-    const cols = across ? Math.floor((box.w - REC_GAP) / 264) : Math.ceil(n / TALL[d.side]), rows = across ? Math.ceil(n / cols) : Math.min(n, TALL[d.side]);
+    const across = !blocky && (d.side === "top" || d.side === "bottom"), west = blocky || d.side === "left" || d.side === "centre" && !d.place, tall = TALL[blocky ? "left" : d.side], head = across ? HEAD.across : HEAD.side;
+    const cols = across ? Math.floor((box.w - REC_GAP) / 264) : Math.ceil(n / tall), rows = across ? Math.ceil(n / cols) : Math.min(n, tall);
     const wide = across ? (box.w - REC_GAP) / cols - REC_GAP : SIDE_W - 2 * REC_GAP;
-    const arch = {w: across ? box.w : cols * (wide + REC_GAP) + REC_GAP, h: head + rows * (REC_H + REC_GAP)};
+    const arch = {beside: !across, w: across ? box.w : cols * (wide + REC_GAP) + REC_GAP, h: head + rows * (REC_H + REC_GAP)};
     arch.x = across ? box.x : west ? edge.left - ARCH_GAP - arch.w : edge.right + ARCH_GAP;
     arch.y = d.side === "top" ? edge.top - ARCH_GAP - arch.h : d.side === "bottom" ? edge.bottom + ARCH_GAP : d.side === "centre" ? box.y - GAP - arch.h : box.y;
+    if (blocky) {
+      if (files.y > under && files.y + arch.h > edge.bottom) { files.x -= files.w + GAP; files.y = under; files.w = 0; }
+      arch.x = files.x - arch.w; arch.y = files.y;
+      files.y += arch.h + GAP; files.w = Math.max(files.w, arch.w);
+    }
     // згори й знизу читають рядками, збоку колонками; перша колонка ближча до міста
     own.forEach((r, i) => {
       const c = across ? i % cols : Math.floor(i / rows), row = across ? Math.floor(i / cols) : i % rows;
@@ -384,11 +472,11 @@ function layout(data) {
   }
   const areaOf = new Map(areas.map(a => [a.dir.key, a]));
   // нерозібрані звіти (data.inbox null: рамки нема зовсім): рамка внизу ліворуч, під архівом лівого напрямку; росте назовні
-  const slips = new Map(), shownSlips = (data.inbox || []).slice(0, SLIPS_MAX), rows = Math.min(SLIPS, shownSlips.length), cols = Math.max(1, Math.ceil(shownSlips.length / SLIPS));
-  const wide = SIDE_W - 2 * REC_GAP, tray = {w: cols * (wide + REC_GAP) + REC_GAP, h: HEAD.across + (rows ? rows * (REC_H + REC_GAP) : 74)};
-  const above = areaOf.get(rowOf("left")[0]);
+  const slips = new Map(), cols = Math.max(1, Math.ceil(shownSlips.length / SLIPS));
+  const wide = SIDE_W - 2 * REC_GAP, tray = {w: cols * (wide + REC_GAP) + REC_GAP, h: trayHigh};
+  const above = areas.find(a => a.dir.side === "left" && a.arch);
   tray.x = edge.left - ARCH_GAP - tray.w;
-  tray.y = Math.max(city.height - DH, above.arch ? above.arch.y + above.arch.h + GAP : 0);
+  tray.y = blocky ? edge.top : Math.max(city.height - DH, above ? above.arch.y + above.arch.h + GAP : 0);
   shownSlips.forEach((r, i) => slips.set(r.id, {x: tray.x + REC_GAP + (cols - 1 - Math.floor(i / SLIPS)) * (wide + REC_GAP), y: tray.y + HEAD.across + i % SLIPS * (REC_H + REC_GAP), w: wide, h: REC_H}));
 
   /* ---- які лінії куди заходять ---- */
@@ -412,7 +500,21 @@ function layout(data) {
   seat((id, line) => lines.indexOf(line));
 
   // порядок паралельних ліній на кожній вулиці: спершу за тим, хто раніше звертає, далі доведення перестановками
-  const order = {ring: [...lines]}, reach = new Map();
+  const order = {ring: [...lines]}, reach = new Map(), spans = new Map();
+  // квартали: у кожної вулиці й проспекту свій порядок ліній; spans: від якої точки до якої лінія ними їде
+  if (blocky) for (const l of shown) {
+    const [A, B] = [byId.get(l.a).dir, byId.get(l.b).dir];
+    if (A === B) continue;
+    const way = trip(A, B, city), line = of.get(l);
+    way.forEach((ax, i) => {
+      const from = i ? city.axis[way[i - 1]] : city.gate.get(A).at, to = i < way.length - 1 ? city.axis[way[i + 1]] : city.gate.get(B).at;
+      if (!spans.has(ax)) spans.set(ax, new Map());
+      const [lo, hi] = spans.get(ax).get(line) || [Infinity, -Infinity];
+      spans.get(ax).set(line, [Math.min(lo, from, to), Math.max(hi, from, to)]);
+    });
+  }
+  const trunk = blocky ? [...spans.keys()].map(ax => "@" + ax) : ["ring"];
+  for (const [ax, m] of spans) order["@" + ax] = lines.filter(k => m.has(k));
   const note = (k, line, v) => {
     if (!reach.has(k)) reach.set(k, new Map());
     reach.get(k).set(line, Math.max(reach.get(k).get(line) || 0, v));
@@ -430,7 +532,8 @@ function layout(data) {
   // колія до архіву виходить із напрямку одразу назовні; лише двоє посередині їдуть кільцем, і там у них своя крайня смуга "~"
   const off = {};
   const measure = () => {
-    off.ring = spread([...order.ring, "~"], AVE - 30);
+    if (blocky) for (const [ax, m] of spans) off["@" + ax] = share(order["@" + ax], m, WAY - 30);
+    else off.ring = spread([...order.ring, "~"], AVE - 30);
     for (const a of areas) {
       const k = a.dir.key;
       off[k] = spread(order[k] || [], SPINE - 4);
@@ -440,7 +543,7 @@ function layout(data) {
   };
   // осі вулиць зі зсувом лінії (line null: по середині вулиці)
   const shift = (k, line) => line ? off[k].get(line) : 0;
-  const ring = (ax, line) => city.axis[ax] + (ax === "top" || ax === "west" ? 1 : -1) * shift("ring", line);
+  const ring = (ax, line) => blocky ? city.axis[ax] + shift("@" + ax, line) : city.axis[ax] + (ax === "top" || ax === "west" ? 1 : -1) * shift("ring", line);
   const spineX = (a, line) => a.box.spine + (a.dir.spine === "west" ? -1 : 1) * shift(a.dir.key, line);
   const streetY = (a, r, line) => a.box.oy + (r + 1) * SY - GY / 2 + shift(a.dir.key + "/" + r, line);
   const half = (id, l, line) => {  // від картки до кільця
@@ -453,7 +556,7 @@ function layout(data) {
     const A = byId.get(l.a).dir, B = byId.get(l.b).dir, p = pos.get(l.a), q = pos.get(l.b), a = half(l.a, l, line), b = half(l.b, l, line);
     let axes;
     if (A === B) axes = p.r === q.r ? [a[0], a[1], b[0]] : [a[0], a[1], a[2], b[1], b[0]];
-    else axes = [...a, ...trip(A, B).map(ax => ring(ax, line)), ...b.reverse()];
+    else axes = [...a, ...trip(A, B, blocky && city).map(ax => ring(ax, line)), ...b.reverse()];
     return corners(axes, p.y + H, q.y + H);
   };
   const paths = () => shown.map(l => ({l, line: of.get(l), points: route(l, of.get(l))}));
@@ -469,11 +572,13 @@ function layout(data) {
   };
 
   const score = () => { measure(); const t = tangle(paths()); return t.crossings + 50 * t.merged; };
+  let left = Math.min(TRIES, Math.ceil(TRIES * 100 / Math.max(1, shown.length)));  // спроб, а не часу: в усіх вийде те саме
   const improve = keys => {
     let best = score();
-    for (let again = true; again;) {
+    for (let again = true; again && left > 0;) {
       again = false;
       for (const k of keys) for (let i = 0; i < order[k].length; i++) for (let j = i + 1; j < order[k].length; j++) {
+        if (--left < 0) return;
         const o = order[k];
         [o[i], o[j]] = [o[j], o[i]];
         const s = score();
@@ -486,12 +591,15 @@ function layout(data) {
     const cards = data.start.cards.filter(c => DIR.has(c.dir)), ids = new Set(cards.map(c => c.id));
     layout({...data, seed: true, log: [], cards, links: data.start.links.filter(l => ids.has(l.a) && ids.has(l.b))});
   }
-  if (ringMemo) order.ring = [...ringMemo, ...lines.filter(k => !ringMemo.includes(k))];
-  const keys = Object.keys(order).filter(k => k !== "ring" || !ringMemo);
+  if (ringMemo) for (const k of trunk) {
+    const had = (ringMemo[k] || []).filter(line => !blocky || order[k].includes(line));
+    order[k] = [...had, ...order[k].filter(line => !had.includes(line))];
+  }
+  const keys = Object.keys(order).filter(k => trunk.includes(k) ? !ringMemo : k !== "ring");
   improve(keys);
   seat((id, line) => order[byId.get(id).dir + "/" + pos.get(id).r].indexOf(line));
   improve(keys);
-  if (!ringMemo) ringMemo = [...order.ring];
+  if (!ringMemo) ringMemo = Object.fromEntries(trunk.map(k => [k, [...order[k]]]));
   measure();
 
   const arrows = active.filter(l => l.t === "d" && byId.get(l.a).dir === byId.get(l.b).dir)
@@ -501,7 +609,7 @@ function layout(data) {
   const heads = [];  // вістря: там, де лінія заходить у картку, що чекає
   for (const [id, list] of ports) for (const q of list) if (q.way === "in") heads.push({id, x: q.x, y: pos.get(id).y + H, line: q.line, links: q.links});
   return {city, pos, areas, lines: order.ring, of, ports, heads, low, paths: paths(), arrows, middle: l => route(l, null),  // middle: слабкі, серединою вулиць
-    rails: areas.filter(a => a.arch).map(a => ({dir: a.dir.key, points: toArch(a)})), recs, inbox: data.inbox ? {rect: tray, slips} : null, grown, data};
+    rails: areas.filter(a => a.arch && !blocky).map(a => ({dir: a.dir.key, points: toArch(a)})), recs, inbox: data.inbox ? {rect: tray, slips} : null, grown, data};
 }
 
 // стрілка ланцюжка: з правого краю в лівий край наступної; просто над чи під: навпростець

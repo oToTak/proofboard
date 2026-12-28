@@ -69,10 +69,12 @@ function movedInside(before, after) {
   return [...a].filter(([id, k]) => b.has(id) && b.get(id) !== k).map(([id]) => id);
 }
 // чи стоять назви напрямків, поки масштаб міняється дрібними кроками (nameJump: найбільший зсув на екрані за крок, має бути до 0.5),
-// і чи текст карток не виходить за картку
+// чи текст карток не виходить за картку і чи всі лінії видно, коли показано всю дошку
 function steady() {
-  const back = {...view}, was = new Map(), out = {nameJump: 0, textOut: 0};
+  const back = {...view}, was = new Map(), out = {nameJump: 0, textOut: 0, lineOut: 0};
   const inside = (t, b) => t.left > b.left - .6 && t.right < b.right + .6 && t.top > b.top - .6 && t.bottom < b.bottom + .6;
+  const seen = wholeView();  // лінія за краєм екрана, коли показано всю дошку
+  for (const p of current.paths) if (p.points.some(([x, y]) => x * seen.k + seen.x < 0 || y * seen.k + seen.y < 0 || x * seen.k + seen.x > innerWidth || y * seen.k + seen.y > innerHeight)) out.lineOut++;
   for (let k = .09; k < 2; k *= 1.005) {
     draw({k, x: 0, y: 0});
     for (const [key, e] of labels) {

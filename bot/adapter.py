@@ -1,0 +1,131 @@
+"""board.db → формат ядра (core/README.md): проєкт це напрямок, «після» це стрілка (між проєктами лінія метро), закритий
+ланцюжок одного проєкту це запис архіву.
+
+Зміст щоразу складається з таблиць наново, зберігаються лише сталі місця: kv, ключ places. Старий код його не помічає.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import sqlite3
+import sys
+from pathlib import Path
+
+import board
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # board.py запускають файлом, тож кореня репо в шляхах нема
+import core  # noqa: E402
+from core import places  # noqa: E402
+
+CLOSED = ("done", "refused")
+
+
+def content(db: sqlite3.Connection, today: dt.date) -> dict:
+    """Зміст дошки для ядра. Порядок за номером картки, тож сталий."""
+    rows = db.execute("SELECT * FROM cards ORDER BY id").fetchall()
+    keys: dict[str, str] = {}  # проєкт → ключ напрямку; за номером його першої картки, тож не міняється
+    for c in rows:
+        keys.setdefault(c["project"].casefold(), f"p{c['id']}")
+    live = [c for c in rows if c["state"] != "removed"]
+    dirs = {keys[c["project"].casefold()]: c["project"] for c in reversed(live)}
+    dirs = [{"key": k, "name": dirs[k]} for k in keys.values() if k in dirs]
+
+    said: dict[int, list[dict]] = {}  # відповіді на картку, найновіша перша
+    for e in db.execute("SELECT * FROM events WHERE undone=0 ORDER BY id DESC"):
+        said.setdefault(e["card"], []).append(
+            {"id": f"e{e['id']}", "when": e["at"], "text": e["answer"] + (f" (до {board.day(e['until'])})" if e["until"] else "")})
+    waits = _waits(db, live)
+    chains = {c["id"]: {c["id"]} for c in live}
+    by_id = {c["id"]: c for c in live}
+    area = {c["id"]: keys[c["project"].casefold()] for c in live}
+    for a, before in waits.items():
+        for b in before:
+            if area[a] == area[b]:  # в архів ланцюжок іде в межах напрямку (так і в ядрі); лінія між напрямками їх не зшиває
+                joined = chains[a] | chains[b]
+                chains.update(dict.fromkeys(joined, joined))
+    records = {}  # перша картка ланцюжка → запис
+    for n, chain in chains.items():
+        if n == min(chain) and all(by_id[i]["state"] in CLOSED for i in chain):
+            records[n] = _record([by_id[i] for i in sorted(chain)], waits, said, keys)
+
+    ready = {c["id"] for c in board.split_open(db, today)[0]}
+    cards = []
+    for c in live:
+        n = c["id"]
+        card = {"id": str(n), "code": f"№{n}", "dir": keys[c["project"].casefold()], "title": c["text"],  # код той самий, що в боті
+                "status": "now" if n in ready else "done" if c["state"] in CLOSED else "open",
+                "part": " · ".join(filter(None, (c["kind"], c["time"]))), "text": "\n\n".join(_about(c)), "reports": said.get(n, [])}
+        if (first := min(chains[n])) in records:
+            card["record"] = records[first]["id"]
+        cards.append(card)
+    return {"dirs": dirs, "people": [], "cards": cards, "records": list(records.values()), "inbox": None,
+            "links": [{"a": str(a), "b": str(b), "t": "d"} for a, before in waits.items() for b in before]}
+
+
+def _waits(db: sqlite3.Connection, live: list[sqlite3.Row]) -> dict[int, list[int]]:
+    """Картка → на кого чекає. Рядки пишуть сесії, тож зв'язок, що замикає коло, пропускаємо: ядро кола не приймає."""
+    waits: dict[int, list[int]] = {c["id"]: [] for c in live}
+    for c in live:
+        for b in board.previous(db, c):
+            ahead, queue = {b["id"]}, [b["id"]]
+            while queue:
+                more = set(waits.get(queue.pop(), ())) - ahead
+                ahead |= more
+                queue += more
+            if b["id"] in waits and b["id"] not in waits[c["id"]] and c["id"] not in ahead:
+                waits[c["id"]].append(b["id"])
+    return waits
+
+
+def _about(c: sqlite3.Row) -> list[str]:
+    """Подробиці картки, абзац на кожну."""
+    return [f"{name}: {value}" for name, value in (
+        ("Не раніше", board.day(c["since"] or "")), ("Строк", board.day(c["due"] or "")), ("Як", c["how"]), ("Далі", c["next"]),
+        ("Відкладено до", c["state"] == "later" and board.day(c["until"])),
+        ("Повернуто сесії", c["state"] == "unclear" and c["answer"])) if value]
+
+
+def _record(chain: list[sqlite3.Row], waits: dict[int, list[int]], said: dict[int, list[dict]], keys: dict[str, str]) -> dict:
+    """Закритий ланцюжок як запис архіву: що було й що відповіли. Назва від картки, на яку вже ніхто не чекає."""
+    order: list[sqlite3.Row] = []  # спершу ті, що йшли першими
+    while rest := [c for c in chain if c not in order]:
+        order.append(next(c for c in rest if not {r["id"] for r in rest} & set(waits[c["id"]])))
+    text = []
+    for c in order:
+        text += [f"## №{c['id']} {c['text']}"] if len(order) > 1 else []
+        text += [f"Відповідь: {board.clean(c['answer']) or 'готово'}", *_about(c)]
+    closed = max((said[c["id"]][0]["when"] for c in order if c["id"] in said), default="")
+    return {"id": f"r{chain[0]['id']}", "dir": keys[chain[0]["project"].casefold()], "title": order[-1]["text"],
+            "facts": [["Картка" if len(order) == 1 else "Картки", ", ".join(f"№{c['id']}" for c in order)],
+                      ["Відповідь", board.clean(order[-1]["answer"]) or "готово"], *([["Закрито", board.day(closed[:10])]] if closed else [])],
+            "text": "\n\n".join(text)}
+
+
+def buttons(card: sqlite3.Row) -> list[dict]:
+    """Що можна відповісти з картки: напис і той самий рядок, що й у боті; ask: з полем для своїх слів."""
+    back = [{"text": "Назад", "say": "назад"}] if card["state"] != "open" else []
+    if card["state"] in CLOSED:
+        return back
+    if options := json.loads(card["options"] or "[]"):
+        out = [{"text": f"{i}) {o}", "say": str(i)} for i, o in enumerate(options, 1)]
+    elif card["kind"] == "питання":
+        out = [{"text": "Так", "say": "так"}, {"text": "Ні", "say": "ні"}]
+    else:
+        out = [{"text": "Готово", "say": "готово"}]
+    return [*out, {"text": "Завтра", "say": "пізніше завтра"}, {"text": "Не буду", "say": "відмова"}, *back,
+            {"text": "Відповісти", "say": "свій", "ask": "своя відповідь"}]
+
+
+def page(db: sqlite3.Connection, today: dt.date) -> dict:
+    """Усе для сторінки: дані ядра й кнопки карток. Нові місця карток одразу зберігаються."""
+    with db:
+        db.execute("BEGIN IMMEDIATE")  # два запити водночас не мають роздати різні місця
+        shown = content(db, today)
+        row = db.execute("SELECT v FROM kv WHERE k='places'").fetchone()
+        memory = places.sync(shown, json.loads(row["v"]) if row else None)
+        kept = json.dumps(memory, ensure_ascii=False)
+        if not row or row["v"] != kept:
+            db.execute("INSERT OR REPLACE INTO kv VALUES('places', ?)", (kept,))
+        rows = db.execute("SELECT * FROM cards WHERE state != 'removed'").fetchall()
+    return {"board": core.view({"content": shown, "memory": memory}), "buttons": {str(c["id"]): buttons(c) for c in rows}}

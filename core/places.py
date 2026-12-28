@@ -8,9 +8,12 @@
 from __future__ import annotations
 
 import copy
+from colorsys import hls_to_rgb
+from itertools import chain, count
 
-# Місця напрямків у місті: бік, місце в ряду, колонок, з якого краю вулиця, колір, якщо свого не дали.
-# Роздаємо по черзі; кому не вистачило, стає в кінець нижнього ряду, і решта міста не рухається.
+# Міст два (map.js, «МІСТО»). Кільце: дошка, яку вперше показали з 12–14 напрямками; місця роздаємо за списком SEATS: бік, місце
+# в ряду, колонок, з якого краю вулиця, колір, якщо свого не дали; кому не вистачило, стає праворуч у нижньому ряду.
+# Квартали: решта, будь-скільки напрямків. Колонки порожніх місць кільця знає і map.js (CITY).
 SEATS = (
     ("top", 1, 3, "east", "#2f6fdb"),
     ("top", 2, 4, "east", "#8443cf"),
@@ -25,8 +28,9 @@ SEATS = (
     ("centre", 0, 2, "west", "#6f7781"),
     ("centre", 1, 2, "east", "#7a1045"),
 )
-SPARE_COLORS = ("#4b6a88", "#7d5a9b", "#5f7a2e", "#a2522f", "#2f7f6b", "#94476b")
-SEAT = ("side", "place", "cols", "spine", "color")
+RING = range(12, 15)
+SPARE_COLORS = ("#2f7f6b", "#94476b", "#4b6a88", "#7d5a9b", "#5f7a2e", "#a2522f")  # від тринадцятого; далі _color
+SEAT = ("side", "place", "cols", "spine")
 
 
 def empty() -> dict:
@@ -41,33 +45,89 @@ def sync(content: dict, memory: dict | None) -> dict:
     в архів, повернуті в роботу стають назад, вилучені сходять з дошки (і вертаються з тим самим кодом, якщо їх повернуть).
     """
     memory = copy.deepcopy(memory or empty())
-    _seats(content["dirs"], memory["seats"])
     _cards(content, memory)
+    _seats(content, memory)
     return memory
 
 
 # ---------------- напрямки
 
-def _seats(dirs: list[dict], seats: dict[str, dict]) -> None:
+def _seats(content: dict, memory: dict, anew: bool = False) -> None:
+    """Кожному напрямку без місця дати місце, дві букви й колір. Хто місце має, лишається на ньому. anew: усіх заново в квартали."""
+    dirs, seats = content["dirs"], memory["seats"]
     for key in seats.keys() - {d["key"] for d in dirs}:
         del seats[key]
-    taken = {(s["side"], s["place"]) for s in seats.values()}
-    taken |= {(d["side"], d["place"]) for d in dirs if "side" in d}  # своє місце названо в самих даних
+    own = {(d["side"], d["place"]) for d in dirs if "side" in d}  # своє місце названо в самих даних: воно головніше і буває лише в кільці
+    ring = bool(own) or not anew and (any("street" not in s for s in seats.values()) if seats else len(dirs) in RING)
+    stay = {} if anew else {d["key"]: _at(seats[d["key"]]) for d in dirs if d["key"] in seats and ("street" not in seats[d["key"]]) == ring
+            and ("side" in d or _at(seats[d["key"]]) not in own)}
+    taken = own | {at for d in dirs if "side" not in d and (at := stay.get(d["key"]))}
+    if not ring:  # широка площа займає два місця поспіль
+        taken |= {(at[0], at[1] + 1, at[2]) for key, at in stay.items() if seats[key]["cols"] > 2}
     marks = {d.get("mark") or seats.get(d["key"], {}).get("mark") for d in dirs}
+    colors = {d.get("color") or seats.get(d["key"], {}).get("color") for d in dirs}
     for d in dirs:
-        if d["key"] in seats:
+        if d["key"] in stay:
             continue
-        seat = next((s for s in SEATS if s[:2] not in taken), None)
-        if seat is None:
-            row = 1 + max((place for side, place in taken if side == "bottom"), default=-1)
-            seat = ("bottom", row, 3, "west", SPARE_COLORS[row % len(SPARE_COLORS)])
+        was = seats.get(d["key"], {})  # місце міняється, а букви й колір лишаються
+        seat = dict(zip(SEAT, _ring_seat(taken))) if ring else _street_seat(taken, _wide(d["key"], content, memory))
         if "side" not in d:
-            taken.add(seat[:2])
+            taken.add(_at(seat))
         letters = [c for c in d["name"] if c.isalnum()] or ["?"]
-        pairs = [letters[0].upper() + c.lower() for c in letters[1:]] + [f"{letters[0].upper()}{n}" for n in range(1, 99)]
-        mark = d.get("mark") or next(pair for pair in pairs if pair not in marks)
+        pairs = chain((letters[0].upper() + c.lower() for c in letters[1:]), (f"{letters[0].upper()}{n}" for n in count(1)))
+        mark = d.get("mark") or was.get("mark") or next(pair for pair in pairs if pair not in marks)
+        usual = next((s[4] for s in SEATS if ring and s[:2] == _at(seat)), None)
+        color = was.get("color") or usual or _color(colors)
         marks.add(mark)
-        seats[d["key"]] = {**dict(zip(SEAT, seat)), "mark": mark}
+        colors.add(color)
+        seats[d["key"]] = {**seat, "color": color, "mark": mark}
+
+
+def _at(seat: dict) -> tuple:
+    return (seat["side"], seat["place"], *([seat["street"]] if "street" in seat else []))
+
+
+def _ring_seat(taken: set[tuple]) -> tuple:
+    """Перше вільне в кільці; понад дванадцять: двоє праворуч у нижньому ряду, далі у верхньому, поки ряди не зрівняються."""
+    top, bottom = (1 + max((at[1] for at in taken if at[0] == side), default=-1) for side in ("top", "bottom"))
+    spare = ("top", top, 3, "west") if bottom > 5 and top < bottom else ("bottom", bottom, 3, "west")
+    return next((s[:4] for s in SEATS if s[:2] not in taken), spare)
+
+
+def _street_seat(taken: set[tuple], wide: bool) -> dict:
+    """Перше вільне в кварталах: місто росте квадратом, спершу новий ряд, тоді по одному місцю праворуч у кожному ряду.
+
+    Ряди 0 і 1 обабіч вулиці 0, ряди 2 і 3 обабіч вулиці 1 і так далі. Проспект іде перед кожним місцем 2, 5, 8 …
+    Вулиця площі (spine) згори й знизу з різних боків, тоді лінії двох площ, що стоять одна проти одної, не злипаються.
+    Широка площа займає два місця, між якими нема проспекту.
+    """
+    for size in count(1):
+        for place, row in [(p, size - 1) for p in range(size)] + [(size - 1, r) for r in range(size - 1)]:
+            seat = {"side": ("top", "bottom")[row % 2], "place": place, "cols": 4 if wide else 2,
+                    "spine": "west" if (place % 3 == 2) == (row % 2 == 0) else "east", "street": row // 2}
+            beside = (seat["side"], place + 1, seat["street"])
+            if _at(seat) in taken or wide and (place % 3 not in ((0, 2), (0,))[row % 2] or beside in taken):
+                continue
+            if wide:
+                taken.add(beside)
+            return seat
+
+
+def _wide(key: str, content: dict, memory: dict) -> bool:
+    """Чи треба площі чотири колонки: понад чотири картки на дошці або ланцюжок із трьох."""
+    ids = {i for i, c in memory["cards"].items() if c["dir"] == key and c["freed"] is None}
+    waits = {i: [q["b"] for q in content["links"] if q["t"] == "d" and q["a"] == i and q["b"] in ids] for i in ids}
+    return len(ids) > 4 or any(waits[b] for before in waits.values() for b in before)
+
+
+def _color(used: set[str]) -> str:
+    """Колір, якого ще нема: спершу з готових, далі найдальший від усіх ужитих."""
+    if ready := next((c for c in (*(s[4] for s in SEATS), *SPARE_COLORS) if c not in used), None):
+        return ready
+    parts = [[int(c[i:i + 2], 16) for i in (1, 3, 5)] for c in used if c]
+    tones = [[round(255 * v) for v in hls_to_rgb(hue / 36, light, 0.6)] for light in (0.3, 0.4, 0.5) for hue in range(36)]
+    best = max(tones, key=lambda t: min(sum(w * (a - b) ** 2 for w, a, b in zip((3, 4, 2), t, p)) for p in parts))
+    return "#" + "".join(f"{v:02x}" for v in best)
 
 
 # ---------------- коди
@@ -265,7 +325,12 @@ def _begin(content: dict, memory: dict) -> None:
 
 
 def rearrange(content: dict, memory: dict | None) -> dict:
-    """Розкласти дошку заново, щоб зв'язані стояли ближче. Місця міняються, коди ні."""
+    """Розкласти дошку заново, щоб зв'язані стояли ближче. Місця міняються, коди, букви й кольори ні.
+
+    Напрямки в кварталах теж дістають місця заново: без дірок від прибраних і завширшки під свої картки.
+    """
     memory = sync(content, memory)
     _begin(content, memory)
+    if len(content["dirs"]) not in RING or any("street" in s for s in memory["seats"].values()):
+        _seats(content, memory, anew=True)
     return memory

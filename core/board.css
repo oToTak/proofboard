@@ -117,6 +117,7 @@ button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:poin
 #people button{height:32px;width:32px;border-radius:50%;background:var(--page) center/cover;font-size:19px;line-height:32px;justify-self:center}
 #people .ini{font-size:12px}
 #people,#cats{max-height:148px;overflow:auto;padding:5px 3px;margin:-5px -3px 0}
+#cats{max-height:min(300px,35vh)}
 #cats button{height:24px;border-radius:6px;color:#fff;font-weight:700;font-size:13px}
 #people button.on,#cats button.on{box-shadow:0 0 0 2px #fff,0 0 0 4.5px var(--accent)}
 .some button:not(.on){opacity:.4}
@@ -232,7 +233,7 @@ button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:poin
 #right{left:8px;top:auto;bottom:calc(8px + env(safe-area-inset-bottom));width:auto;gap:6px}
 #right>#tools{order:-3;margin:0}
 #side{order:-1;max-height:32vh}
-#cats{grid-template-columns:repeat(12,1fr);gap:4px}#cats button{height:28px;font-size:12px}#people{max-height:96px;grid-template-columns:repeat(8,1fr)}
+#cats{grid-template-columns:repeat(12,1fr);gap:4px;max-height:148px}#cats button{height:28px;font-size:12px}#people{max-height:96px;grid-template-columns:repeat(8,1fr)}
 #people button{height:36px;width:36px;line-height:36px}
 #key{display:flex;gap:12px;margin-top:9px;font-size:12px}#key i{margin-right:5px}#key u{display:none}
 }

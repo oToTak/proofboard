@@ -7,7 +7,7 @@ import unittest
 
 import core
 from core import data, places
-from core.tests.cases import CASES, DEMO, bare, demo, grown
+from core.tests.cases import CASES, DEMO, bare, city, demo, few, growth, grown
 
 
 def freed(state, i):
@@ -40,6 +40,10 @@ class Format(unittest.TestCase):
             "такого поля нема": lambda c: c["cards"][0].update(colour="red"),
             "не підходить": lambda c: c["dirs"][0].update(color="red;}"),
             "records": lambda c: c["cards"][0].update(look=["nothing"]),
+            "лише разом": lambda c: c["dirs"][0].update(side="top"),
+            "top 1 двічі": lambda c: [d.update(side="top", place=1) for d in c["dirs"][:2]],
+            "centre 2 нема": lambda c: c["dirs"][0].update(side="centre", place=2),
+            "не менше": lambda c: c["dirs"][0].update(side="top", place=-1),
         }
         for word, spoil in broken.items():
             with self.subTest(word):
@@ -88,6 +92,63 @@ class Places(unittest.TestCase):
         self.assertNotIn(state["memory"]["seats"]["extra"]["mark"], [s["mark"] for s in seats.values()])
         state, _ = core.perform(state, "remove_dir", {"key": "extra"})
         self.assertEqual(state["memory"]["seats"], seats)
+
+    def test_city_of_any_size(self):
+        steps = growth()
+        at = lambda s: (s["street"], s["side"], s["place"])
+        for n, (before, after) in enumerate(zip(steps, steps[1:]), 1):
+            old, new = before["memory"]["seats"], after["memory"]["seats"]
+            self.assertEqual({k: new[k] for k in old}, old, n)
+            for what in (at, lambda s: s["color"], lambda s: s["mark"]):
+                self.assertEqual(len({what(s) for s in new.values()}), n + 1)
+        for n in range(1, len(steps) + 1):  # показане одразу: теж без повторів, широкі площі нікого не накривають
+            seats = city(n)["memory"]["seats"].values()
+            if n in places.RING:
+                self.assertFalse(any("street" in s for s in seats))
+                continue
+            busy = [(s["street"], s["side"], s["place"] + i) for s in seats for i in range(s["cols"] // 2)]
+            self.assertEqual(len(busy), len(set(busy)), n)
+
+    def test_ring_goes_on_after_fourteen(self):
+        state = bare()
+        for n in range(8):
+            state, _ = core.perform(state, "add_dir", {"key": f"x{n}", "name": f"Назва {n}"})
+        added = [state["memory"]["seats"][f"x{n}"] for n in range(8)]
+        self.assertEqual([(s["side"], s["place"]) for s in added], [
+            ("bottom", 4), ("bottom", 5), ("top", 4), ("top", 5), ("bottom", 6), ("top", 6), ("bottom", 7), ("top", 7)])
+        fresh, _ = core.perform(state, "rearrange")  # завелике кільце стає кварталами; букви й кольори ті самі
+        before, after = state["memory"]["seats"], fresh["memory"]["seats"]
+        self.assertTrue(all("street" in s for s in after.values()))
+        self.assertEqual({k: (s["mark"], s["color"]) for k, s in after.items()}, {k: (s["mark"], s["color"]) for k, s in before.items()})
+
+    def test_map_knows_the_same_seats(self):
+        """map.js лишає порожнім місцям стільки ж колонок, скільки роздає places.py."""
+        line = re.search(r"const CITY = \{(.*?)\};", (DEMO.parent / "map.js").read_text(encoding="utf-8"))[1]
+        there = {side: json.loads(cols) for side, cols in re.findall(r"(\w+): (\[[^]]*\])", line)}
+        here = {side: [cols for _, cols in sorted((s[1], s[2]) for s in places.SEATS if s[0] == side)] for side in there}
+        self.assertEqual(there, here)
+
+    def test_free_seat_goes_to_the_next_direction(self):
+        state = core.new({"dirs": [{"key": f"d{n}", "name": f"Назва {n}"} for n in range(9)], "people": [], "cards": [],
+                          "links": [], "records": []})
+        seats = state["memory"]["seats"]
+        state, _ = core.perform(state, "remove_dir", {"key": "d3"})
+        state, _ = core.perform(state, "add_dir", {"key": "late", "name": "Пізня"})
+        late = state["memory"]["seats"].pop("late")
+        self.assertEqual([late[k] for k in places.SEAT], [seats["d3"][k] for k in places.SEAT])
+        self.assertEqual(state["memory"]["seats"], {k: v for k, v in seats.items() if k != "d3"})
+
+    def test_own_place_wins_but_marks_stay(self):
+        state = few()
+        seats = state["memory"]["seats"]
+        mine = next(k for k, s in seats.items() if (s["side"], s["place"]) == ("top", 0))
+        content = copy.deepcopy(state["content"])
+        content["dirs"].append({"key": "own", "name": "Своя", "side": "top", "place": 0})
+        self.assertEqual(core.check(content), [])
+        moved = places.sync(content, state["memory"])["seats"]
+        self.assertEqual((moved[mine]["side"], moved[mine]["place"]), ("bottom", 4))
+        self.assertEqual([moved[mine][k] for k in ("mark", "color")], [seats[mine][k] for k in ("mark", "color")])
+        self.assertEqual({k: moved[k] for k in seats if k != mine}, {k: seats[k] for k in seats if k != mine})
 
     def test_rearrange_keeps_codes(self):
         state = grown()

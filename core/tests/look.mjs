@@ -17,7 +17,7 @@ const value = name => args.includes(name) ? resolve(args[args.indexOf(name) + 1]
 const shots = value("--shots"), original = value("--original"), golden = join(HERE, "golden.json");
 const read = path => readFileSync(path, "utf8");
 const TYPES = {".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".json": "application/json"};
-const cases = JSON.parse(execFileSync(process.env.PYTHON || (process.platform === "win32" ? "python" : "python3"),
+const {boards: cases, growth, sizes} = JSON.parse(execFileSync(process.env.PYTHON || (process.platform === "win32" ? "python" : "python3"),
   ["-X", "utf8", "-B", "-m", "core.tests.cases"], {cwd: dirname(CORE), encoding: "utf8", maxBuffer: 1 << 26}));
 
 const PAGE = `<!doctype html><html lang="uk"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
@@ -58,6 +58,8 @@ const apart = (a, b) => browser.js(`(async () => {
   for (let i = 0; i < p.length; i++) most = Math.max(most, Math.abs(p[i] - q[i]));
   return most;
 })()`);
+// ті дошки, які вміє й вихідна: на них є еталон. Решту (міста з 1…16 напрямків) лише перевіряємо
+const own = name => !/^(city|lonely|branchy)/.test(name);
 const pause = ms => new Promise(done => setTimeout(done, ms));
 let failed = 0;
 const say = (good, text) => { if (!good) failed++; console.log((good ? "ок   " : "НІ   ") + text); };
@@ -76,14 +78,14 @@ try {
     await browser.js(read(join(HERE, "measure.js")) + ";0");
   };
   for (const [name, board] of Object.entries(cases)) {
-    if (original) {
+    if (original && own(name)) {
       await openOriginal(board);
       want[name] = await browser.js("measure(current)");
       if (!board.inbox) want[name].inbox = null;  // вихідна малює рамку нерозібраних завжди
     }
     await openCore(board);
     const got = await browser.js("measure(current)"), off = Object.keys(got).filter(k => !isDeepStrictEqual(got[k], (want[name] || {})[k]));
-    say(!off.length, `${name}: координати ${original ? "вихідної дошки" : "еталона"}: карток ${Object.keys(got.cards).length}, площ ${Object.keys(got.areas).length}, ліній ${got.lines.length}, стрілок ${got.arrows.length}, записів ${Object.keys(got.records).length}` + (off.length ? "; різне: " + off : ""));
+    if (want[name]) say(!off.length, `${name}: координати ${original ? "вихідної дошки" : "еталона"}: карток ${Object.keys(got.cards).length}, площ ${Object.keys(got.areas).length}, ліній ${got.lines.length}, стрілок ${got.arrows.length}, записів ${Object.keys(got.records).length}` + (off.length ? "; різне: " + off : ""));
     for (const [screen, ...size] of [["комп", 1920, 1080, false], ["телефон", 390, 780, true]]) {
       await openCore(board, null, ...size);
       await pause(500);
@@ -92,7 +94,30 @@ try {
       say(!bad.length, `${name}, ${screen}: ${bad.length ? bad.map(q => q.join(" ")).join(", ") : Object.keys(found).length + " перевірок по нулях"}; перетинів ${crossings}`);
     }
   }
-  if (original) for (const [name, board] of Object.entries(cases).filter(q => q[1].inbox)) for (const size of [[1920, 1080, false], [390, 780, true]]) {
+  // розкладка ще раз на одній сторінці. grows: порівнюємо з попередньою. Картка мусить стояти на тому самому місці щодо своєї
+  // вулиці; сама вулиця відступає вниз, лише коли площа над нею переросла запас ряду (streets: скільки разів)
+  const next = (board, grows) => browser.js(`(() => {
+    const t = performance.now(); Board.update(${JSON.stringify(board)});
+    const ms = Math.round(performance.now() - t), was = ${grows} && before || {cards: {}, axis: {}}, axis = {...current.city.axis};
+    const cards = Object.fromEntries(current.areas.flatMap(a => { const street = axis[current.city.gate.get(a.dir.key).axis]; return [...a.pos].map(([id, p]) => [id, [p.x, Math.round(p.y - street)]]); }));
+    before = {cards, axis};
+    const other = (a, b) => Object.keys(a).filter(k => k in b && String(a[k]) !== String(b[k])).length;
+    return {ms, streets: other(was.axis, axis) ? 1 : 0, cardsMoved: other(was.cards, cards), ...overlaps(current), ...collisions(current)};
+  })()`);
+  const run = async (name, boards, grows) => {
+    await openCore({...boards[0], dirs: [], cards: [], links: [], records: [], start: {cards: [], links: []}, log: []});
+    await browser.js("globalThis.before = null; 0");
+    let slow = 0, most = 0, shifts = 0, wrong = [];
+    for (const board of boards) {
+      const {crossings, ms, streets, ...found} = await next(board, grows);
+      slow = Math.max(slow, ms); most = Math.max(most, crossings); shifts += streets;
+      wrong.push(...Object.entries(found).filter(q => q[1]).map(q => board.dirs.length + " напрямків: " + q.join(" ")));
+    }
+    say(!wrong.length, `${name}: ${wrong.length ? wrong.join(", ") : "усе по нулях"}; перетинів до ${most}, найдовше ${slow} мс` + (grows ? `; нижні вулиці відступали: ${shifts}` : ""));
+  };
+  for (const [name, boards] of Object.entries(growth)) await run(`${name} росте від 1 до ${boards.length} напрямків, старе на місці`, boards, true);
+  await run("міста одразу з 1…40 напрямків", sizes, false);
+  if (original) for (const [name, board] of Object.entries(cases).filter(q => own(q[0]) && q[1].inbox)) for (const size of [[1920, 1080, false], [390, 780, true]]) {
     const seen = [];
     await browser.still();  // без перельотів: після них браузер згладжує краї щоразу по-іншому
     for (const open of [() => openOriginal(board, ...size), () => openCore(board, WORDS, ...size)]) {

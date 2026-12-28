@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<!-- масштабується лише полотно (щипком), не сторінка -->
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Дошка</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="board.css">
+<style>
+#said{position:fixed;z-index:20;left:8px;right:8px;top:8px;max-width:520px;margin:0 auto;padding:10px 14px;display:flex;align-items:center;gap:14px;
+border-radius:12px;background:#22272c;color:#fff;font-size:16px;line-height:1.35;white-space:pre-line;box-shadow:0 4px 18px rgba(20,23,26,.35)}
+#said span{flex:1;min-width:0;max-height:30vh;overflow:auto}
+#said button{flex:none;padding:8px 12px;border-radius:9px;background:#fff;color:#14171a;font-weight:600}
+</style>
+<script src="map.js" defer></script>
+<script src="board.js" defer></script>
+</head>
+<body>
+<div id="said" role="status" hidden><span></span><button type="button">Скасувати</button></div>
+<script>
+"use strict";
+const said = document.getElementById("said"), undo = said.querySelector("button");
+let page = null, last = "", timer = 0;
+
+function note(text, card) {  // card: яку картку можна тут же повернути
+  said.hidden = false;
+  said.querySelector("span").textContent = text;
+  undo.hidden = !card;
+  undo.onclick = async () => { const failed = await send(card, "назад"); if (failed) note(failed); };
+  clearTimeout(timer);
+  timer = setTimeout(() => { said.hidden = true; }, 15000);
+}
+said.onclick = e => { if (e.target !== undo) said.hidden = true; };
+
+function show(next) {
+  const text = JSON.stringify(next);
+  if (text === last) return;
+  const first = !page;
+  page = next; last = text;
+  if (!first) { Board.update(page.board); return; }
+  Board.start(document.body, page.board, {
+    texts: {states: {open: "ще чекає", now: "можна зараз", done: "закрито"}, nowMore: "", reports: "Відповіді", noReport: "Відповіді нема.",
+      history: n => "Закриті картки: " + n},
+    actions: card => (page.buttons[card.id] || []).map(b => ({text: b.text, ask: b.ask, run: own => send(card.id, b.say, own)})),
+  });
+}
+// відповідь це той самий рядок, що й у боті; повертає текст помилки або нічого
+async function send(id, say, own = "") {
+  let answer;
+  try { answer = await fetch("./", {method: "POST", body: new URLSearchParams({id, a: say, own})}); }
+  catch { return "Нема зв'язку. Спробуй ще раз."; }
+  if (!answer.ok) return "Сервер не прийняв відповідь: " + answer.status;
+  const got = await answer.json();
+  if (!got.ok) return got.said;
+  show(got.page);
+  note(got.said, say === "назад" ? null : id);
+}
+async function load() {
+  try {
+    const answer = await fetch("board.json");
+    if (!answer.ok) throw new Error(answer.status);
+    const next = await answer.json();
+    if (!page || !Board.busy()) show(next);
+  } catch (e) { if (!page) note("Дошка не завантажилась (" + e.message + "). Онови сторінку."); }
+}
+addEventListener("DOMContentLoaded", load);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
+setInterval(() => { if (!document.hidden) load(); }, 60000);
+</script>
+</body>
+</html>

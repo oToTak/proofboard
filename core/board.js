@@ -427,8 +427,8 @@ function focusOf(byId) {
 
 /* ---------- МЕТРО: кожна лінія має свій колір, сталу товщину й ніколи не зливається з іншою ---------- */
 const metroCut = p => {
-  const {axis} = current.city, near = (v, a) => Math.abs(v - a) < AVE / 2;
-  return (near(p[0], axis.west) || near(p[0], axis.east)) && (near(p[1], axis.top) || near(p[1], axis.low)) ? 20 : 9;
+  const near = (v, up) => Object.entries(current.city.axis).some(([k, a]) => (k === "west" || k === "east" || k[0] === "v") === up && Math.abs(v - a) < AVE / 2);
+  return near(p[0], true) && near(p[1], false) ? 20 : 9;
 };
 // трикутник вістрям у (x, y), дивиться в бік (ux, uy)
 function wedge(x, y, ux, uy, half, long, color) {
@@ -630,7 +630,7 @@ function render(scroll) {
 // архів: рамка напрямку й картки записів. Здалеку сама назва, зблизька розділ, назва й три пункти; кольорові клаптики: чиїх іще напрямків стосується
 function drawArchives(focus) {
   for (const a of current.areas) {
-    const k = a.dir.key, side = a.dir.side !== "top" && a.dir.side !== "bottom";
+    const k = a.dir.key, side = a.arch && a.arch.beside;
     let e = boxes.get(k);
     if (!a.arch) { if (e) { e.box.remove(); e.head.remove(); boxes.delete(k); } continue; }
     if (!e) {
@@ -773,7 +773,9 @@ const parts = a => a.arch ? [a.rect, a.arch] : [a.rect];
 const regions = () => [...current.areas.map(a => ({key: a.dir.key, rects: parts(a), things: () => [...a.pos.values(), ...texted(data).filter(r => r.dir === a.dir.key).map(r => current.recs.get(r.id))]})),
   ...(current.inbox ? [{key: "-inbox", rects: [current.inbox.rect], things: () => [...current.inbox.slips.values()]}] : [])];
 let bounds = null;
-const everything = () => bounds || (bounds = around(regions().flatMap(a => a.rects)));
+// уся дошка разом із лініями: у малому місті вулиця може йти далі за площі
+const everything = () => bounds || (bounds = data.dirs.length ? around([...regions().flatMap(a => a.rects),
+  ...[...current.paths, ...current.rails].flatMap(p => p.points.map(([x, y]) => ({x, y, w: 0, h: 0})))]) : {x: 0, y: 0, w: W, h: H});
 function wholeView() {
   const f = frame(), b = everything(), k = Math.min(f.w / b.w, f.h / b.h, 1.2);
   return {k, x: f.x + f.w / 2 - k * (b.x + b.w / 2), y: f.y + f.h / 2 - k * (b.y + b.h / 2), whole: true};
