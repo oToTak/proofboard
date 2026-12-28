@@ -75,6 +75,21 @@ class Board(unittest.TestCase):
     def test_refusal_does_not_lock_next(self):
         self.assertIn("чи ще треба", self.say("1 відмова"))
 
+    def test_session_closes_and_owner_reopens(self):
+        done = card("site", done="зробив у чаті", at="2030-05-02T00:00:00")
+        self.assertEqual(board.upsert(self.db, done), "закрита")
+        self.assertEqual(self.state(2)["answer"], "готово (сесія): зробив у чаті")
+        self.say("2 назад")
+        self.assertEqual(board.upsert(self.db, done), "")
+        self.assertEqual(self.state(2)["state"], "open")
+
+    def test_line_older_than_answer_does_not_reopen(self):
+        self.say("2 готово")
+        late = card("site", text="уточнено", at="2000-01-01T00:00:00")
+        self.db.execute("UPDATE cards SET at='1999-01-01' WHERE id=2")
+        board.upsert(self.db, late)
+        self.assertEqual(self.state(2)["state"], "done")
+
     def test_answers_export(self):
         self.say("1 2")
         rows = board.answers(self.db, 0)

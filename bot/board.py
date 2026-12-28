@@ -8,8 +8,9 @@
 Тека даних: BOARD_HOME (типово ~/.board): board.db і config.json {"token": "...", "owner": <id чату власника>}.
 
 Картка: {"project", "key", "kind": "дія"|"питання", "text", "at": ISO-час, і за потреби "time", "after": [ключі],
-"next", "how", "options": [...], "from": "04.01" (не раніше), "due": "31.01" (строк), "removed": true}.
-Пара (project, key) одна: новіша картка оновлює стару.
+"next", "how", "options": [...], "from": "04.01" (не раніше), "due": "31.01" (строк), "done": "примітка",
+"removed": true}. Пара (project, key) одна: новіша картка оновлює стару; "done" закриває її з боку сесії.
+База тут єдине місце правди: стан картки міняють лише власник у Telegram і події "done"/"removed".
 """
 
 from __future__ import annotations
@@ -77,6 +78,10 @@ def clean(value) -> str:
     return " ".join(str(value or "").split())
 
 
+def answered_at(db: sqlite3.Connection, card: int) -> str:
+    return db.execute("SELECT max(at) FROM events WHERE card=?", (card,)).fetchone()[0] or ""
+
+
 def card_date(value, at: str) -> str:
     """Дата з картки відносно дня, коли її написано; незрозуміле лишається як є."""
     value = clean(value)
@@ -90,7 +95,7 @@ def card_date(value, at: str) -> str:
 
 
 def upsert(db: sqlite3.Connection, card: dict) -> str:
-    """'нова', 'оновлена', 'знята' або '' (нічого не змінилось)."""
+    """'нова', 'оновлена', 'закрита', 'знята' або '' (нічого не змінилось)."""
     project, key, at = clean(card.get("project")), clean(card.get("key")).casefold(), clean(card.get("at")) or now()
     if not project or not key:
         return ""
@@ -102,6 +107,13 @@ def upsert(db: sqlite3.Connection, card: dict) -> str:
             return ""
         db.execute("UPDATE cards SET state='removed', at=? WHERE id=?", (at, old["id"]))
         return "знята"
+    if "done" in card:
+        if not old or old["state"] in ("done", "refused", "removed") or at <= answered_at(db, old["id"]):
+            return ""
+        note = clean(card["done"])
+        change(db, old, "done", "готово (сесія)" + (f": {note}" if note else ""), "")
+        db.execute("UPDATE cards SET at=? WHERE id=?", (at, old["id"]))
+        return "закрита"
     new = {"kind": clean(card.get("kind")) or "дія", "text": clean(card.get("text"))[:600],
            "time": clean(card.get("time")), "next": clean(card.get("next"))[:200], "how": clean(card.get("how"))[:300],
            "after": json.dumps([clean(x).casefold() for x in card.get("after") or []], ensure_ascii=False),
@@ -118,7 +130,8 @@ def upsert(db: sqlite3.Connection, card: dict) -> str:
                (at, *(new[c] for c in CONTENT), old["id"]))
     if not changed:
         return ""
-    if old["state"] != "open":  # питання поставлено по-новому: чекає знову
+    # по-новому поставлене чекає знову; але не тоді, коли власник відповів уже після цього рядка
+    if old["state"] != "open" and at > answered_at(db, old["id"]):
         db.execute("UPDATE cards SET state='open', answer='', until='' WHERE id=?", (old["id"],))
     return "оновлена"
 
@@ -344,6 +357,15 @@ def pieces(text: str) -> list[str]:
     return out + [part]
 
 
+KEYBOARD = json.dumps({"keyboard": [[{"text": "Дошка"}, {"text": "Допомога"}]], "resize_keyboard": True,
+                       "is_persistent": True}, ensure_ascii=False)
+
+
+def say(token: str, chat: int, text: str) -> list:
+    """Повідомлення власнику з кнопками внизу."""
+    return [api(token, "sendMessage", chat_id=chat, text=part, reply_markup=KEYBOARD) for part in pieces(text)]
+
+
 def api(token: str, method: str, **params):
     data = urllib.parse.urlencode(params).encode()
     try:
@@ -361,13 +383,12 @@ def handle(db: sqlite3.Connection, token: str, owner: int, update: dict) -> None
         return  # чужим бот не відповідає
     text = message.get("text")
     out = reply(db, text) if text else "Читаю лише текст."
-    sent = [api(token, "sendMessage", chat_id=owner, text=part) for part in pieces(out)]
+    sent = say(token, owner, out)
     command = (text or "").strip().casefold()
     if command in ("/start", "допомога", "/help"):
         api(token, "pinChatMessage", chat_id=owner, message_id=sent[0]["message_id"], disable_notification="true")
     if command == "/start":
-        for part in pieces(listing(db, dt.date.today())):
-            api(token, "sendMessage", chat_id=owner, text=part)
+        say(token, owner, listing(db, dt.date.today()))
 
 
 def run(db: sqlite3.Connection, config: dict) -> None:
@@ -395,6 +416,16 @@ def run(db: sqlite3.Connection, config: dict) -> None:
                 db.execute("INSERT OR REPLACE INTO kv VALUES('offset', ?)", (str(update["update_id"] + 1),))
 
 
+def report_closed(config: dict, cards: list) -> None:
+    """Власник бачить, що закрила сесія, і може повернути."""
+    text = "\n".join(f"✅ №{c['id']} закрила сесія {c['project']}: {c['text']}  (повернути: {c['id']} назад)"
+                     for c in cards)
+    try:
+        say(config["token"], int(config["owner"]), text)
+    except OSError as e:
+        print(e, file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=("run", "add", "answers", "list"))
@@ -410,11 +441,18 @@ def main(argv: list[str] | None = None) -> int:
         run(db, json.loads((home / "config.json").read_text(encoding="utf-8")))
     elif a.command == "add":
         done: dict[str, int] = {}
+        closed = []
         with db:
-            for line in filter(str.strip, sys.stdin):
-                if what := upsert(db, json.loads(line)):
+            for row in filter(str.strip, sys.stdin):
+                card = json.loads(row)
+                if what := upsert(db, card):
                     done[what] = done.get(what, 0) + 1
+                    if what == "закрита":
+                        closed.append(db.execute("SELECT * FROM cards WHERE project=? AND key=?", (
+                            clean(card["project"]), clean(card["key"]).casefold())).fetchone())
         print(json.dumps(done, ensure_ascii=False))
+        if closed and (home / "config.json").exists():
+            report_closed(json.loads((home / "config.json").read_text(encoding="utf-8")), closed)
     elif a.command == "answers":
         for row in answers(db, a.after):
             print(json.dumps(row, ensure_ascii=False))
