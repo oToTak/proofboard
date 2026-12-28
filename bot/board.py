@@ -293,7 +293,8 @@ def parse_answer(card: sqlite3.Row, rest: str, today: dt.date) -> tuple[str, str
     if not words:
         raise Unclear("після номера напиши відповідь")
     head = words[0].casefold().strip(".,:;!?").replace("'", "ʼ").replace("’", "ʼ")
-    tail = words[1].lstrip(" :—-").strip() if len(words) > 1 else ""
+    tail = words[1] if len(words) > 1 else ""
+    tail = tail.strip() if words[0].endswith(":") else tail.lstrip(" :—-").strip()  # після «свій:» текст дослівно: «- » це пункт списку
     options = json.loads(card["options"] or "[]")
     note = f": {tail}" if tail else ""
     if head == "готово":
@@ -478,7 +479,7 @@ def report_closed(config: dict, cards: list) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=("run", "add", "answers", "list", "open", "uni", "asks", "alive", "take", "said"))
+    ap.add_argument("command", choices=("run", "add", "answers", "list", "open", "uni", "uni-show", "asks", "alive", "take", "said"))
     ap.add_argument("project", nargs="?", default="")
     ap.add_argument("--after", type=int, default=0)
     ap.add_argument("--wait", type=float, default=0)
@@ -530,6 +531,9 @@ def main(argv: list[str] | None = None) -> int:
         if problem := adapter.put_uni(db, json.load(sys.stdin)):
             print(problem, file=sys.stderr)
             return 1
+    elif a.command == "uni-show":  # які науки зі знімка на дошці: теки через кому, порожньо: усі
+        with db:
+            db.execute("INSERT OR REPLACE INTO kv VALUES('uni_show', ?)", (json.dumps([x for x in a.project.split(",") if x]),))
     elif a.command == "asks":
         for row in entry.asks(db, a.after, a.wait):
             print(json.dumps(row, ensure_ascii=False))

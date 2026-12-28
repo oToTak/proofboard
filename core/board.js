@@ -4,7 +4,7 @@
    Дошка сама нікуди не ходить і нічого не зберігає. Людські тексти вставляються лише як текст (textContent), розмітку з них
    виконати не можна. */
 const Board = (() => {
-const {DIRS, DIR, layout, texted, chains, strong, hit, W, H, AVE, TIP, THICK, REC_H, SIDE_W, HEAD} = BoardMap;
+const {DIRS, DIR, layout, texted, chains, strong, hit, W, H, AVE, TIP, THICK, REC_H, SIDE_W, HEAD, BAND} = BoardMap;
 
 // Усі слова дошки. Сторінка міняє будь-які з них: options.texts
 const many = (n, one, few, lot) =>
@@ -34,7 +34,7 @@ let filter = NONE;                                // фільтр напрямк
 let page = null, trail = [];                      // що в панелі: {card}, {rec}, {slip} чи {ideas}; звідки туди прийшли
 let options = {};                                 // що дав той, хто підключив дошку: README.md, «Підключити»
 const nodes = new Map(), notes = new Map(), slipNodes = new Map();  // картка, запис, звіт → {box, near, far, face}
-const labels = new Map(), ideas = new Map(), boxes = new Map(), grounds = new Map();
+const labels = new Map(), ideas = new Map(), boxes = new Map(), grounds = new Map(), zones = new Map();  // zones: рамка блоку → {rect, name, at}
 /* Шари полотна знизу вгору. Те, що змінюється з відстанню, лежить окремими шарами: near подробиці, far великі назви.
    Один шар гасне, другий проступає, тому жоден текст не переноситься по-новому й не переїжджає */
 const planes = {};
@@ -293,20 +293,24 @@ function deeds(c, state) {
   const said = el("p", "failed"), rows = [], buttons = [];
   for (const a of options.actions ? options.actions(c) || [] : []) {
     if (a.href) { const go = anchor(a.href, a.text); go.className = "deed"; state.append(go); continue; }
-    const b = el("button", "deed", a.text), field = a.ask ? el("input") : null;
+    const b = el("button", "deed", a.text), field = a.ask ? el("textarea") : null;
     const run = () => locked(buttons, said, () => a.run(field ? field.value.trim() : ""));
     buttons.push(b);
     b.type = "button";
     b.onclick = run;
     if (!field) { state.append(b); continue; }
     field.placeholder = a.ask; field.setAttribute("aria-label", a.ask);
-    field.onkeydown = e => { if (e.key === "Enter" && !b.disabled) run(); };
+    field.rows = 4;
+    // з клавіатури Enter надсилає, Shift+Enter новий рядок; з телефона Enter це новий рядок, надсилає кнопка
+    field.onkeydown = e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !touch.matches) { e.preventDefault(); if (!b.disabled) run(); } };
+    field.oninput = () => { field.style.height = "auto"; field.style.height = field.scrollHeight + 3 + "px"; };
     const row = el("div", "deeds");
     row.append(field, b);
     rows.push(row);
   }
   return buttons.length ? [...rows, said] : rows;
 }
+const touch = matchMedia("(pointer:coarse)");
 async function locked(buttons, said, run) {  // замок від подвійного натиску
   for (const b of buttons) b.disabled = true;
   try { said.textContent = await run() || ""; } catch (e) { said.textContent = e.message || TEXTS.failed; }
@@ -560,6 +564,7 @@ function render(scroll) {
   if (page && !(shownIn(page).what && shownIn(page).at(shownIn(page).id))) { page = null; trail = []; }
   const byId = new Map(data.cards.map(c => [c.id, c])), focus = focusOf(byId), level = id => focus ? focus.cards.get(id) || 0 : 2, chosen = litCard();
   planes.tracks.textContent = "";
+  drawZones();
 
   for (const a of current.areas) {
     const k = a.dir.key, lit = !focus || filter.dir === k || [...a.pos.keys()].some(level);
@@ -625,6 +630,25 @@ function render(scroll) {
   hot = [];
   hover();
   drawPanel(scroll);
+}
+
+// рамки трьох блоків (архів, місто, окремі напрямки) з назвами; лише коли сторінка дала назви (options.zones)
+const zonesShown = () => options.zones ? current.zones.filter(z => options.zones[z.key]) : [];
+function drawZones() {
+  const list = zonesShown(), keep = new Set(list.map(z => z.key));
+  for (const [key, e] of zones) if (!keep.has(key)) { e.rect.remove(); e.name.remove(); zones.delete(key); }
+  for (const z of list) {
+    let e = zones.get(z.key);
+    if (!e) {
+      layerNow = planes.ground;
+      e = {rect: shape("rect", "zone", {rx: 34}), name: el("div", "zone-name", options.zones[z.key])};
+      planes.ground.prepend(e.rect);  // під площами напрямків
+      planes.heads.append(e.name);
+      zones.set(z.key, e);
+    }
+    for (const [k, v] of [["x", z.x], ["y", z.y], ["width", z.w], ["height", z.h]]) e.rect.setAttribute(k, v);
+    e.at = z;
+  }
 }
 
 // архів: рамка напрямку й картки записів. Здалеку сама назва, зблизька розділ, назва й три пункти; кольорові клаптики: чиїх іще напрямків стосується
@@ -774,7 +798,7 @@ const regions = () => [...current.areas.map(a => ({key: a.dir.key, rects: parts(
   ...(current.inbox ? [{key: "-inbox", rects: [current.inbox.rect], things: () => [...current.inbox.slips.values()]}] : [])];
 let bounds = null;
 // уся дошка разом із лініями: у малому місті вулиця може йти далі за площі
-const everything = () => bounds || (bounds = data.dirs.length ? around([...regions().flatMap(a => a.rects),
+const everything = () => bounds || (bounds = data.dirs.length ? around([...regions().flatMap(a => a.rects), ...zonesShown(),
   ...[...current.paths, ...current.rails].flatMap(p => p.points.map(([x, y]) => ({x, y, w: 0, h: 0})))]) : {x: 0, y: 0, w: W, h: H});
 function wholeView() {
   const f = frame(), b = everything(), k = Math.min(f.w / b.w, f.h / b.h, 1.2);
@@ -874,6 +898,10 @@ function names(k) {
   for (const e of [...boxes.values(), ...(tray ? [tray] : [])]) {
     const high = e.lines === 2 ? HEAD.side : HEAD.across, s = Math.min(Math.max(30, 13 / k), (high - 8) / 1.15 / e.lines, e.lines === 2 ? beside : (e.at.w - 30) / e.em);
     e.head.style.transform = `translate(${e.at.x + 15}px,${e.at.y + (high - 1.15 * s * e.lines) / 2 + 1}px) scale(${s / 30})`;
+  }
+  for (const {name, at} of zones.values()) {  // назва рамки: здалеку росте, але не ширше за рамку й не вище смуги
+    const s = Math.min(Math.max(56, 20 / k), BAND * .75, (at.w - 48) / wideOf(name.textContent, 700));
+    name.style.transform = `translate(${at.x + 24}px,${at.y + (BAND - 1.15 * s) / 2}px) scale(${s / 32})`;
   }
   planes.faces.style.setProperty("--face", 1 + .22 * slide(.66, .4, k));
 }
@@ -1034,7 +1062,7 @@ function openCard(id) {
   open(next);
 }
 // людина саме щось пише чи вибирає в панелі: нові дані краще дати трохи згодом
-const busy = () => Boolean(page && (page.slip || [...$("read").querySelectorAll("input")].some(e => e.value)));
+const busy = () => Boolean(page && (page.slip || [...$("read").querySelectorAll("input,textarea")].some(e => e.value)));
 
 return {start, update, openCard, busy,
   // нутрощі для перевірок (tests/), не для сторінок

@@ -12,6 +12,7 @@
 border-radius:12px;background:#22272c;color:#fff;font-size:16px;line-height:1.35;white-space:pre-line;box-shadow:0 4px 18px rgba(20,23,26,.35)}
 #said span{flex:1;min-width:0;max-height:30vh;overflow:auto}
 #said button{flex:none;padding:8px 12px;border-radius:9px;background:#fff;color:#14171a;font-weight:600}
+#tools{gap:8px}
 </style>
 <script src="map.js" defer></script>
 <script src="board.js" defer></script>
@@ -40,10 +41,17 @@ function show(next) {
   page = next; last = text;
   if (!first) { Board.update(page.board); return; }
   Board.start(document.body, page.board, {
+    zones: {files: "Архів", town: "Проєкти", apart: "Універ"},
     texts: {states: {open: "ще чекає", now: "можна зараз", done: "закрито"}, nowMore: "", reports: "Відповіді", noReport: "Відповіді нема.",
       history: n => "Закриті картки: " + n},
     actions: card => (page.buttons[card.id] || []).map(b => ({text: b.text, ask: b.ask, run: own => send(card.id, b.say, own)})),
   });
+  if (page.entry) {  // кнопка входу поруч із «Уся дошка»
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = page.entry;
+    b.onclick = async () => { b.disabled = true; const failed = await send("", "entry"); if (failed) note(failed); b.disabled = false; };
+    document.getElementById("tools").prepend(b);
+  }
 }
 // відповідь це той самий рядок, що й у боті; повертає текст помилки або нічого
 async function send(id, say, own = "") {
@@ -54,7 +62,7 @@ async function send(id, say, own = "") {
   const got = await answer.json();
   if (!got.ok) return got.said;
   show(got.page);
-  note(got.said, say === "назад" ? null : id);
+  note(got.said, say === "назад" ? null : id);  // id порожній: кнопка входу, скасовувати нема чого
 }
 async function load() {
   try {

@@ -23,6 +23,8 @@ svg.plane{overflow:visible;pointer-events:none}
 .cards,.faces{transition:opacity .2s}
 .no-tiny .cards{opacity:.5}
 .no-tiny .faces{opacity:0}
+.zone{fill:#f7f8f8;stroke:#b8bfc6;stroke-width:5}
+.zone-name{position:absolute;left:0;top:0;transform-origin:0 0;white-space:nowrap;font-size:32px;line-height:1.15;font-weight:700;color:var(--hint)}
 .area{fill:var(--own8);stroke:var(--own20);stroke-width:4;transition:stroke .15s,fill .2s}
 .area.deep{fill:var(--own20)}
 .area.off{fill:#f5f6f6;stroke:#e6e8e8}
@@ -191,6 +193,7 @@ button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:poin
 #sheet a{color:var(--accent)}
 #sheet .place{margin-top:14px}#sheet h1+.report{margin-top:18px}
 #sheet input{width:100%;margin:6px 0 10px;padding:10px 14px;border:1.5px solid var(--line);border-radius:12px;font:inherit;font-size:18px;background:#fff;color:inherit}
+#sheet textarea{display:block;width:100%;min-height:8em;max-height:60vh;padding:12px 14px;border:1.5px solid var(--line);border-radius:12px;font:inherit;font-size:18px;line-height:1.45;background:#fff;color:inherit;resize:vertical}
 #sheet .failed{margin:0;color:#b3261e;font-weight:600}
 .pick button{display:flex;align-items:flex-start;gap:10px;width:100%;margin-bottom:6px;padding:9px 12px;border-radius:12px;background:#f3f4f4;font-size:17px;line-height:1.3;text-align:left}
 .pick button:disabled{opacity:.5}
@@ -221,7 +224,7 @@ button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:poin
 .state>.deed{margin-left:auto}.state>.deed~.deed{margin-left:0}
 #sheet .deed{border-radius:10px;background:var(--done);color:var(--fg);font-weight:600;line-height:40px;padding:0 20px;text-decoration:none}
 #sheet .deed:disabled{opacity:.5}
-.deeds{display:flex;align-items:center;gap:10px}
+.deeds{display:flex;flex-direction:column;align-items:flex-end;gap:10px;margin-top:8px}
 .look{margin-top:26px;padding:16px 18px 8px;border:2px solid var(--line);border-radius:14px}
 #sheet .look h2{margin:0 0 12px;font-size:21px}
 [hidden]{display:none!important}

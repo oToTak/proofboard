@@ -60,8 +60,8 @@ def content(db: sqlite3.Connection, today: dt.date) -> dict:
         if (first := min(chains[n])) in records:
             card["record"] = records[first]["id"]
         cards.append(card)
-    row = db.execute("SELECT v FROM kv WHERE k='uni'").fetchone()
-    areas, topics = uni.shown(json.loads(row["v"])) if row else ([], [])
+    kept = dict(db.execute("SELECT k, v FROM kv WHERE k IN ('uni', 'uni_show')").fetchall())
+    areas, topics = uni.shown(json.loads(kept["uni"]), json.loads(kept.get("uni_show", "[]"))) if "uni" in kept else ([], [])
     return {"dirs": dirs + areas, "people": [], "cards": cards + topics, "records": list(records.values()), "inbox": None,
             "links": [{"a": str(a), "b": str(b), "t": "d"} for a, before in (waits | _decor(db, live, waits)).items()
                       for b in before]}

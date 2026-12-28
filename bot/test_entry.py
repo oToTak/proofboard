@@ -120,6 +120,19 @@ class Study(unittest.TestCase):
         self.assertEqual(list(page["buttons"]), ["1"])
         self.assertIn("Чекає на тебе: 1", board.listing(self.db, T.date()))
 
+    def test_study_stands_apart_and_only_chosen_sciences_show(self):
+        adapter.put_uni(self.db, uni.read(self.root))
+        with self.db:
+            board.upsert(self.db, {"project": "demo", "key": "a", "text": "задача", "at": "2030-05-01T10:00:00"})
+        both = adapter.page(self.db, T.date())["board"]["dirs"]
+        self.assertEqual([("apart" in d, "side" in d) for d in both], [(False, True), (True, False), (True, False)])
+        with self.db:
+            self.db.execute("INSERT INTO kv VALUES('uni_show', '[\"math\"]')")
+        shown = adapter.page(self.db, T.date())["board"]
+        self.assertEqual([d["name"] for d in shown["dirs"]], ["demo", "Уні · Математика"])
+        self.assertEqual(sorted(c["title"] for c in shown["cards"]), ["Графи", "Множини", "задача"])
+        self.assertEqual(shown["dirs"][0], both[0])  # проєкт лишився на місці
+
     def test_bad_or_empty_snapshot_keeps_the_old_one(self):
         adapter.put_uni(self.db, uni.read(self.root))
         self.assertTrue(adapter.put_uni(self.db, {"areas": []}))

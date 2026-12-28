@@ -24,6 +24,8 @@ const faceAt = (p, low) => ({x: p.x + W - 30, y: p.y + (low ? 0 : -10), w: 38, h
 // архів напрямку: рамка з його боку міста, у ній картки записів
 const REC_H = 136, REC_GAP = 14, ARCH_GAP = 56, SIDE_W = 340;     // ARCH_GAP: від напрямку до архіву; SIDE_W: колонка архіву ліворуч і праворуч
 const HEAD = {across: 56, side: 92};                               // смуга назви архіву: згори й знизу один рядок, збоку два
+// окремі напрямки (apart) і рамки блоків
+const APART = 96, ZONE = 20, BAND = 150;                          // проміжок від міста; поля рамки; смуга її назви вгорі
 const SLIPS = 4, SLIPS_MAX = 24;                                  // нерозібраних у колонці й усього на дошці
 const TALL = {left: 7, right: 7, centre: 4};                      // скільки записів в одній бічній колонці, далі друга, назовні
 const textedMemo = new WeakMap();
@@ -68,7 +70,7 @@ function cityFor(rows) {  // rows: на скільки рядів виріс ц�
 const slotX = place => place * (SLOT + GAP) + Math.floor((place + 1) / BLOCK) * (WAY - GAP);
 const heightOf = (d, rows) => TITLE + rows * SY + ((d.ideas || []).length ? LIST : 0) + 6;
 function streetsFor(cells) {
-  const box = new Map(), gate = new Map(), axis = {}, last = Math.max(...DIRS.map(d => d.street));
+  const box = new Map(), gate = new Map(), axis = {}, last = Math.max(...DIRS.filter(d => !d.apart).map(d => d.street));
   const high = d => heightOf(d, 1 + Math.max(0, ...[...cells.get(d.key).values()].map(p => layer(d, p.c, p.r))));
   const row = (street, side) => DIRS.filter(d => d.street === street && d.side === side);
   let y = 0;
@@ -86,6 +88,34 @@ function streetsFor(cells) {
   const list = [...box.values()], width = Math.max(...list.map(b => b.x + b.w));
   for (let p = BLOCK - 1; p === BLOCK - 1 || slotX(p) < width; p += BLOCK) axis["v" + p] = slotX(p) - WAY / 2;
   return {box, axis, gate, width, height: Math.max(...list.map(b => b.y + b.h))};
+}
+
+// окремі напрямки: не частина міста, без ліній і журналу. Стовпчиками праворуч від from, картки рядами за порядком у даних
+function apartAreas(data, from, top, high) {
+  const out = [];
+  let x = from, y = top, wide = 0;
+  for (const d of DIRS.filter(q => q.apart)) {
+    const own = data.cards.filter(c => c.dir === d.key), cols = Math.max(2, Math.min(4, Math.ceil(Math.sqrt(own.length))));
+    const w = cols * SX - GX + 2 * PAD, h = TITLE + Math.max(1, Math.ceil(own.length / cols)) * SY + 6;
+    if (y > top && y + h > top + high) { x += wide + GAP; y = top; wide = 0; }
+    const cells = new Map(own.map((c, i) => [c.id, {c: i % cols, r: Math.floor(i / cols)}]));
+    const pos = new Map([...cells].map(([id, p]) => [id, {x: x + PAD + p.c * SX, y: y + TITLE + p.r * SY, r: p.r}]));
+    out.push({dir: d, box: {key: d.key, x, y, w, h, ox: x + PAD, oy: y + TITLE, spine: x + PAD / 2}, cells, pos, rect: {x, y, w, h}, arch: null,
+      label: {x: x + PAD, y, w: w - PAD - 12, h: TITLE - 18}, list: {x: x + PAD, y: y + h - 6, w: w - PAD, h: 0}});
+    y += h + GAP;
+    wide = Math.max(wide, w);
+  }
+  return out;
+}
+const cover_ = rects => {  // найменший прямокутник довкола всіх
+  if (!rects.length) return null;
+  const x = Math.min(...rects.map(r => r.x)), y = Math.min(...rects.map(r => r.y));
+  return {x, y, w: Math.max(...rects.map(r => r.x + r.w)) - x, h: Math.max(...rects.map(r => r.y + r.h)) - y};
+};
+// рамки блоків зліва направо: архів, місто, окремі. Спільний верх і низ; назва кожної в смузі вгорі
+function framed(list) {
+  const all = list.filter(q => q[1]), top = Math.min(...all.map(q => q[1].y)) - ZONE - BAND, bottom = Math.max(...all.map(q => q[1].y + q[1].h)) + ZONE;
+  return all.map(([key, r]) => ({key, x: r.x - ZONE, y: top, w: r.w + 2 * ZONE, h: bottom - top}));
 }
 
 // якими вулицями кільця їхати між двома напрямками: коротшим боком. Залежить лише від самих напрямків
@@ -319,11 +349,10 @@ function cover(pairs) {
 }
 // link → лінія. Нові зв'язки сідають на наявні лінії, тому старі кольори сталі
 function linesOf(data, byId, home) {
-  const between = (l, dirs) => strong(l) && !(l.t === "d" && dirs[0] === dirs[1]);
+  const between = (l, dirs) => strong(l) && !(l.t === "d" && dirs[0] === dirs[1]) && !dirs.some(k => DIR.get(k).apart);
   const dirs = l => [byId.get(l.a).dir, byId.get(l.b).dir], degree = new Map(DIRS.map(d => [d.key, 0]));
   const seen = data.links.filter(l => between(l, dirs(l)));
-  const first = data.start.links.map(l => [l, [home.get(l.a), home.get(l.b)]]).filter(q => between(...q)).map(q => q[1])
-    .filter(pair => pair.every(k => DIR.has(k)));  // напрямок могли прибрати вже після стартової укладки
+  const first = data.start.links.map(l => [l, [home.get(l.a), home.get(l.b)]]).filter(q => q[1].every(k => DIR.has(k)) && between(...q)).map(q => q[1]);  // напрямок могли прибрати вже після стартової укладки
   for (const pair of first) for (const k of pair) degree.set(k, degree.get(k) + 1);
   const lines = [...cover(first.map(pair => pair.map(k => DIR.get(k).i)))];
   const of = new Map();
@@ -422,10 +451,10 @@ function layout(data) {
   for (const l of data.start.links) if (strong(l) && home.get(l.a) !== home.get(l.b))
     for (const id of [l.a, l.b]) weight.set(id, (weight.get(id) || 0) + 1);
 
-  const filled = new Map(DIRS.map(d => [d.key, fill(d, data, weight)]));
+  const town = DIRS.filter(d => !d.apart), filled = new Map(town.map(d => [d.key, fill(d, data, weight)]));
   const grown = Math.max(0, ...DIRS.filter(d => d.side === "centre").flatMap(d => [...filled.get(d.key).values()].map(p => layer(d, p.c, p.r))));
-  const blocky = DIRS.length > 0 && DIRS.every(d => d.street !== undefined), city = blocky ? streetsFor(filled) : cityFor(grown), pos = new Map(), areas = [];
-  for (const d of DIRS) {
+  const blocky = town.length > 0 && town.every(d => d.street !== undefined), city = blocky ? streetsFor(filled) : cityFor(grown), pos = new Map(), areas = [];
+  for (const d of town) {
     const box = city.box.get(d.key), cells = filled.get(d.key), mine = new Map();
     for (const [id, p] of cells) {
       const q = {x: box.ox + p.c * SX, y: box.oy + p.r * SY, r: p.r};
@@ -470,6 +499,8 @@ function layout(data) {
     });
     area.arch = arch;
   }
+  const aside = apartAreas(data, Math.max(edge.right, 0) + APART, edge.top, edge.bottom - edge.top);
+  for (const a of aside) { areas.push(a); for (const [id, p] of a.pos) pos.set(id, p); }
   const areaOf = new Map(areas.map(a => [a.dir.key, a]));
   // нерозібрані звіти (data.inbox null: рамки нема зовсім): рамка внизу ліворуч, під архівом лівого напрямку; росте назовні
   const slips = new Map(), cols = Math.max(1, Math.ceil(shownSlips.length / SLIPS));
@@ -608,7 +639,15 @@ function layout(data) {
   const low = new Set([...pos].filter(([, p]) => arrows.some(({points: q}) => q.some((b, i) => i && enters(q[i - 1], b, 1.5, faceAt(p, false))))).map(([id]) => id));
   const heads = [];  // вістря: там, де лінія заходить у картку, що чекає
   for (const [id, list] of ports) for (const q of list) if (q.way === "in") heads.push({id, x: q.x, y: pos.get(id).y + H, line: q.line, links: q.links});
-  return {city, pos, areas, lines: order.ring, of, ports, heads, low, paths: paths(), arrows, middle: l => route(l, null),  // middle: слабкі, серединою вулиць
+  const drawn = paths(), aloof = id => DIR.get(byId.get(id).dir).apart, centre = id => [pos.get(id).x + W / 2, pos.get(id).y + H / 2];
+  // рамки лише в кварталах: у кільці архіви стоять довкола міста, одним прямокутником їх не обвести
+  const zones = blocky ? framed([
+    ["files", cover_([...areas.filter(a => a.arch).map(a => a.arch), ...(data.inbox ? [tray] : [])])],
+    ["town", cover_([...areas.filter(a => !a.dir.apart).map(a => a.rect), ...drawn.flatMap(p => p.points.map(([x, y]) => ({x, y, w: 0, h: 0})))])],
+    ["apart", cover_(aside.map(a => a.rect))],
+  ]) : [];
+  return {city, pos, areas, lines: order.ring, of, ports, heads, low, paths: drawn, arrows, zones,
+    middle: l => aloof(l.a) || aloof(l.b) ? [centre(l.a), centre(l.b)] : route(l, null),  // middle: слабкі, серединою вулиць
     rails: areas.filter(a => a.arch && !blocky).map(a => ({dir: a.dir.key, points: toArch(a)})), recs, inbox: data.inbox ? {rect: tray, slips} : null, grown, data};
 }
 
@@ -644,6 +683,6 @@ function use(dirs, start) {
   }
   return fresh;
 }
-return {DIRS, DIR, use, layout, texted, chains, strong, tangle, enters, hit, faceAt, cellKey, W, H, AVE, TIP, THICK, REC_H, SIDE_W, HEAD};
+return {DIRS, DIR, use, layout, texted, chains, strong, tangle, enters, hit, faceAt, cellKey, W, H, AVE, TIP, THICK, REC_H, SIDE_W, HEAD, BAND};
 })();
 if (typeof module !== "undefined") module.exports = BoardMap;

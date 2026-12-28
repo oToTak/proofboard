@@ -13,6 +13,7 @@ from pathlib import Path
 
 import adapter
 import board
+import entry
 
 HERE = Path(__file__).resolve().parent
 CORE = HERE.parent / "core"
@@ -20,13 +21,28 @@ FILES = {"/": (HERE / "page.html", "text/html"), "/map.js": (CORE / "map.js", "t
          "/board.js": (CORE / "board.js", "text/javascript"), "/board.css": (CORE / "board.css", "text/css")}
 
 
+LIMIT = 200_000  # байтів у відповіді: українська літера в формі це 6
+
+
 def answer(db, data: dict, today: dt.date) -> str:
-    n, action, own = data.get("id", ""), data.get("a", ""), " ".join(data.get("own", "").split())
+    n, action = data.get("id", ""), data.get("a", "")
+    own = "\n".join(line.rstrip() for line in data.get("own", "").splitlines()).strip("\n")
     if action == "свій":
         action = f"свій: {own}"
     elif own and action != "назад":
         action = f"{action} {own}"  # примітка до кнопки
-    return board.reply(db, f"{int(n)} {action}", today) if n.isdigit() else ""
+    if not n.isdigit():
+        return ""
+    with db:  # не через reply: там рядок із числом на початку вже відповідь на іншу картку
+        return board.answer_line(db, int(n), action, today)
+
+
+def label(home: Path) -> str:
+    """Напис кнопки входу з config.json; нема файла чи ключа: кнопки нема."""
+    try:
+        return json.loads((home / "config.json").read_text(encoding="utf-8")).get("entry", "")
+    except (OSError, ValueError):
+        return ""
 
 
 def handler(home: Path):
@@ -63,24 +79,31 @@ def handler(home: Path):
                 shown = adapter.page(db, dt.date.today())
             finally:
                 db.close()
-            self.give_json(shown)
+            self.give_json({**shown, "entry": label(home)})
 
         def do_POST(self):
             # тіло читаємо навіть перед відмовою: з непрочитаним Windows рве з'єднання, і відповідь 403 губиться
-            body = self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 10000))
+            length = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(min(length, LIMIT))
             if not self.allowed():
                 return
+            if length > LIMIT:  # обрізаної відповіді не зберігаємо
+                return self.send_error(413)
             origin = self.headers.get("Origin")  # чужа сторінка не відповість замість власника
             if origin and urllib.parse.urlsplit(origin).netloc != self.headers.get("Host"):
                 return self.send_error(403)
             data = dict(urllib.parse.parse_qsl(body.decode("utf-8", "replace")))
             db = board.connect(home / "board.db")
             try:
-                said = answer(db, data, dt.date.today())
+                name = label(home)
+                if data.get("a") == "entry":  # та сама кнопка, що й у боті
+                    said = entry.press(db, name, dt.datetime.now(dt.timezone.utc)) if name else ""
+                else:
+                    said = answer(db, data, dt.date.today())
                 shown = adapter.page(db, dt.date.today())
             finally:
                 db.close()
-            self.give_json({"said": said, "ok": bool(said) and not said.startswith("❓"), "page": shown})
+            self.give_json({"said": said, "ok": bool(said) and not said.startswith("❓"), "page": {**shown, "entry": name}})
 
         def log_message(self, *args):
             pass

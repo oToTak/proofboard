@@ -29,7 +29,7 @@
 
 | Що | Поля |
 |---|---|
-| `dirs` напрямки | `key*` латинкою, `name*`, `color` #rrggbb, `mark` дві букви, `ideas` пункти, що ще не задачі |
+| `dirs` напрямки | `key*` латинкою, `name*`, `color` #rrggbb, `mark` дві букви, `ideas` пункти, що ще не задачі, `apart` окремим блоком праворуч, без ліній |
 | `people` | `id*`, `name*`, `photo` |
 | `cards` | `id*`, `dir*`, `title*`, `status*`, `who`, `text`, `place`, `words`, `look` (id записів), `record`, `part`, `code`, `when`, `says`, `reports` |
 | `links` | `a*`, `b*`, `t*`: `d` a чекає на b, `s` пов'язані сильно, `w` слабко. Між двома картками зв'язок один |

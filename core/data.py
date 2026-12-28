@@ -32,7 +32,8 @@ DIR = shape("key name", key=KEY, name=NAME, color={"type": "string", "pattern": 
             ideas={**TEXTS, "description": "пункти, ще не задачі"},
             # власне місце в кільці (side разом із place), тоді вся дошка кільцем; зазвичай не давати: місце вибирає й пам'ятає ядро
             side={"type": "string", "enum": ["top", "bottom", "left", "right", "centre"]}, place={"type": "integer", "minimum": 0},
-            cols={"type": "integer", "minimum": 1}, spine={"type": "string", "enum": ["east", "west"]})
+            cols={"type": "integer", "minimum": 1}, spine={"type": "string", "enum": ["east", "west"]},
+            apart={"type": "boolean", "description": "не частина міста: стоїть окремим блоком праворуч, без ліній і місця в SEATS"})
 PERSON = shape("id name", id={"type": ["integer", "string"]}, name=NAME, photo={"type": "string", "description": "адреса фото"})
 CARD = shape("id dir title status", id=ID, dir=KEY, title=NAME,
              status={"type": "string", "enum": ["open", "now", "done"], "description": "біла, жовта, зелена"}, who=WHO,

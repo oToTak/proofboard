@@ -208,6 +208,24 @@ class Door(unittest.TestCase):
         for path in ("/board.db", "/config.json", "/../bot/board.py", "/core/data.py"):
             self.assertEqual(self.ask(path=path)[0], 404, path)
 
+    def test_long_answer_keeps_its_lines(self):
+        own = "перше:\n- пункт\n1 готово\n\nкінець " + "є" * 3000
+        got = json.loads(self.ask("POST", data={"id": "1", "a": "свій", "own": own.replace("\n", "\r\n") + "\n"})[1])
+        self.assertTrue(got["ok"], got["said"])
+        report, = got["page"]["board"]["cards"][0]["reports"]
+        self.assertEqual(report["text"], "свій: " + own)
+        self.assertEqual(self.ask("POST", data={"id": "1", "a": "свій", "own": "є" * 40_000})[0], 413)
+
+    def test_entry_button_on_the_page(self):
+        press = lambda: json.loads(self.ask("POST", data={"id": "", "a": "entry"})[1])
+        self.assertEqual(json.loads(self.ask(path="/board.json")[1])["entry"], "")
+        self.assertFalse(press()["ok"])  # без ключа в config.json кнопки нема
+        (self.home / "config.json").write_text('{"entry": "кнопка", "token": "t"}', encoding="utf-8")
+        got = press()
+        self.assertEqual((got["ok"], got["said"].splitlines()[0]), (True, "Попросив запустити."))
+        self.assertEqual(got["page"]["entry"], "кнопка")
+        self.assertNotIn('"token"', self.ask(path="/board.json")[1])
+
     def test_answer_from_card_and_restart(self):
         origin = f"http://127.0.0.1:{self.server.server_port}"
         got = json.loads(self.ask("POST", data={"id": "1", "a": "готово"}, Origin=origin)[1])

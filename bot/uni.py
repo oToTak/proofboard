@@ -51,11 +51,13 @@ def _slug(*parts: str) -> str:
     return re.sub(r"[^a-z0-9_-]+", "-", "-".join(("u", *parts)).lower())[:40]
 
 
-def shown(data: dict) -> tuple[list[dict], list[dict]]:
-    """Знімок → напрямки й картки ядра."""
+def shown(data: dict, only: list[str] | None = None) -> tuple[list[dict], list[dict]]:
+    """Знімок → напрямки й картки ядра. only: які науки показувати (теки); порожньо: усі."""
     dirs, cards = [], []
     for area in data["areas"]:
-        dirs.append({"key": _slug(area["key"]), "name": f"Уні · {area['name']}"})
+        if only and area["key"] not in only:
+            continue
+        dirs.append({"key": _slug(area["key"]), "name": f"Уні · {area['name']}", "apart": True})
         for t in area["topics"]:
             status, says = STATES[t["state"]]
             cards.append({"id": _slug(area["key"], t["key"]), "dir": _slug(area["key"]), "title": t["name"],

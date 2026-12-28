@@ -57,11 +57,18 @@ def _seats(content: dict, memory: dict, anew: bool = False) -> None:
     dirs, seats = content["dirs"], memory["seats"]
     for key in seats.keys() - {d["key"] for d in dirs}:
         del seats[key]
-    own = {(d["side"], d["place"]) for d in dirs if "side" in d}  # своє місце названо в самих даних: воно головніше і буває лише в кільці
-    ring = bool(own) or not anew and (any("street" not in s for s in seats.values()) if seats else len(dirs) in RING)
-    stay = {} if anew else {d["key"]: _at(seats[d["key"]]) for d in dirs if d["key"] in seats and ("street" not in seats[d["key"]]) == ring
-            and ("side" in d or _at(seats[d["key"]]) not in own)}
-    taken = own | {at for d in dirs if "side" not in d and (at := stay.get(d["key"]))}
+    for d in dirs:  # окремі (apart) місця в місті не мають: лише букви й колір
+        if d.get("apart"):
+            was = seats.get(d["key"], {})
+            seats[d["key"]] = {k: was[k] for k in ("color", "mark") if k in was}
+    apart = [d["key"] for d in dirs if d.get("apart")]
+    town = [d for d in dirs if not d.get("apart")]
+    own = {(d["side"], d["place"]) for d in town if "side" in d}  # своє місце названо в самих даних: воно головніше і буває лише в кільці
+    seated = {k: s for k, s in seats.items() if "side" in s and k not in apart}
+    ring = bool(own) or not anew and (any("street" not in s for s in seated.values()) if seated else len(town) in RING)
+    stay = {} if anew else {d["key"]: _at(seated[d["key"]]) for d in town if d["key"] in seated and ("street" not in seated[d["key"]]) == ring
+            and ("side" in d or _at(seated[d["key"]]) not in own)}
+    taken = own | {at for d in town if "side" not in d and (at := stay.get(d["key"]))}
     if not ring:  # широка площа займає два місця поспіль
         taken |= {(at[0], at[1] + 1, at[2]) for key, at in stay.items() if seats[key]["cols"] > 2}
     marks = {d.get("mark") or seats.get(d["key"], {}).get("mark") for d in dirs}
@@ -70,13 +77,16 @@ def _seats(content: dict, memory: dict, anew: bool = False) -> None:
         if d["key"] in stay:
             continue
         was = seats.get(d["key"], {})  # місце міняється, а букви й колір лишаються
-        seat = dict(zip(SEAT, _ring_seat(taken))) if ring else _street_seat(taken, _wide(d["key"], content, memory))
-        if "side" not in d:
-            taken.add(_at(seat))
+        if d["key"] in apart:
+            seat = {}
+        else:
+            seat = dict(zip(SEAT, _ring_seat(taken))) if ring else _street_seat(taken, _wide(d["key"], content, memory))
+            if "side" not in d:
+                taken.add(_at(seat))
         letters = [c for c in d["name"] if c.isalnum()] or ["?"]
         pairs = chain((letters[0].upper() + c.lower() for c in letters[1:]), (f"{letters[0].upper()}{n}" for n in count(1)))
         mark = d.get("mark") or was.get("mark") or next(pair for pair in pairs if pair not in marks)
-        usual = next((s[4] for s in SEATS if ring and s[:2] == _at(seat)), None)
+        usual = next((s[4] for s in SEATS if ring and seat and s[:2] == _at(seat)), None)
         color = was.get("color") or usual or _color(colors)
         marks.add(mark)
         colors.add(color)
@@ -331,6 +341,6 @@ def rearrange(content: dict, memory: dict | None) -> dict:
     """
     memory = sync(content, memory)
     _begin(content, memory)
-    if len(content["dirs"]) not in RING or any("street" in s for s in memory["seats"].values()):
+    if sum(not d.get("apart") for d in content["dirs"]) not in RING or any("street" in s for s in memory["seats"].values()):
         _seats(content, memory, anew=True)
     return memory
