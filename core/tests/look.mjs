@@ -1,0 +1,124 @@
+/* Розкладка й вигляд дошки в справжньому браузері. Треба Node 22+, Python і Chrome.
+
+     node core/tests/look.mjs                      координати = еталон (golden.json), усі перевірки checks.js = 0
+     node core/tests/look.mjs --shots <тека>       ще й знімки: 1920×1080 і 390×780
+     node core/tests/look.mjs --original <тека>    ще й звірка з вихідною дошкою (тека з її index.html і board.js, лише читаємо):
+                                                   координати, усе намальоване й знімки
+       … --golden                                  і записати еталон із вихідної дошки */
+import {execFileSync} from "node:child_process";
+import {mkdirSync, readFileSync, writeFileSync} from "node:fs";
+import {dirname, extname, join, resolve} from "node:path";
+import {fileURLToPath} from "node:url";
+import {isDeepStrictEqual} from "node:util";
+import {chrome, serve} from "./chrome.mjs";
+
+const HERE = dirname(fileURLToPath(import.meta.url)), CORE = dirname(HERE), args = process.argv.slice(2);
+const value = name => args.includes(name) ? resolve(args[args.indexOf(name) + 1]) : null;
+const shots = value("--shots"), original = value("--original"), golden = join(HERE, "golden.json");
+const read = path => readFileSync(path, "utf8");
+const TYPES = {".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".json": "application/json"};
+const cases = JSON.parse(execFileSync(process.env.PYTHON || (process.platform === "win32" ? "python" : "python3"),
+  ["-X", "utf8", "-B", "-m", "core.tests.cases"], {cwd: dirname(CORE), encoding: "utf8", maxBuffer: 1 << 26}));
+
+const PAGE = `<!doctype html><html lang="uk"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<link rel="icon" href="data:,"><link rel="stylesheet" href="/core/board.css"><script src="/core/map.js"></script><script src="/core/board.js"></script><body></body></html>`;
+const server = await serve(path => {
+  if (path === "/") return [PAGE, "text/html; charset=utf-8"];
+  if (path === "/original") return [read(join(original, "index.html")).replace(/<script src="(https:[^"]*|\/app\.js)"[^>]*><\/script>/g, ""), "text/html; charset=utf-8"];
+  if (path === "/board.js" && original) return [read(join(original, "board.js")), "text/javascript; charset=utf-8"];
+  if (!path.startsWith("/core/") || path.includes("..") || !TYPES[extname(path)]) return null;
+  return [read(join(CORE, path.slice(6))), TYPES[extname(path)] + "; charset=utf-8"];
+});
+
+// де ті самі слова в ядрі й у вихідній дошці різні, для звірки беремо її слова
+const WORDS = {inboxEmpty: "Усе розібрано. Сюди лягають звіти, для яких бот не знайшов картки.", source: "Відкрити в Telegram",
+  ideasLead: "Пункти напрямку. Задачами вони стають у розмові автора з Claude."};
+const forOriginal = board => ({...board, inbox: board.inbox || [],
+  cards: board.cards.map(c => ({look: [], ...c, status: c.status === "done" ? "review" : c.status, reports: (c.reports || []).map(r => ({photos: [], ...r}))}))});
+// що робимо на дошці перед звіркою вигляду; ті самі назви функцій в обох
+const SCENES = [
+  ["whole", "0"],
+  ["dir", `act({do: "dir", id: current.areas[1].dir.key, at: {x: current.areas[1].rect.x, y: current.areas[1].rect.y}})`],
+  ["card", `close(); act({do: "card", id: [...current.pos.keys()][3]})`],
+  ["rec", `close(); current.recs.size && act({do: "rec", id: [...current.recs.keys()][1]})`],
+  ["ideas", `close(); act({do: "ideas", id: current.areas[2].dir.key})`],
+  ["byDir", `close(); choose({dir: current.areas[1].dir.key}); move(wholeView())`],
+  ["byPerson", `choose({person: 1})`],
+  ["back", `choose({}); move(wholeView())`],
+];
+// найбільша різниця точок двох знімків, 0…255. Згладжування країв щоразу трохи інше (буває до 4 у кількох точках)
+const NOISE = 8;
+const apart = (a, b) => browser.js(`(async () => {
+  const [p, q] = await Promise.all(${JSON.stringify([a, b])}.map(async s => {
+    const i = new Image(); i.src = "data:image/png;base64," + s; await i.decode();
+    const c = document.createElement("canvas"), pen = c.getContext("2d"); c.width = i.width; c.height = i.height; pen.drawImage(i, 0, 0);
+    return pen.getImageData(0, 0, i.width, i.height).data;
+  }));
+  let most = p.length === q.length ? 0 : 255;
+  for (let i = 0; i < p.length; i++) most = Math.max(most, Math.abs(p[i] - q[i]));
+  return most;
+})()`);
+const pause = ms => new Promise(done => setTimeout(done, ms));
+let failed = 0;
+const say = (good, text) => { if (!good) failed++; console.log((good ? "ок   " : "НІ   ") + text); };
+
+const browser = await chrome(), want = original ? {} : JSON.parse(read(golden));
+try {
+  const openCore = async (board, words, ...screen) => {
+    await browser.open(server.url + "/", ...screen);
+    await browser.js(`Board.start(document.body, ${JSON.stringify(board)}, ${JSON.stringify(words ? {texts: words} : {})});
+      { const {current, ...rest} = Object.getOwnPropertyDescriptors(Board.inside); Object.defineProperties(globalThis, {current, ...rest}); } 0`);
+    await browser.js(read(join(HERE, "measure.js")) + read(join(HERE, "checks.js")) + ";0");
+  };
+  const openOriginal = async (board, ...screen) => {
+    await browser.open(server.url + "/original", ...screen);
+    await browser.js(`$("right").hidden = false; start(${JSON.stringify(forOriginal(board))}); 0`);
+    await browser.js(read(join(HERE, "measure.js")) + ";0");
+  };
+  for (const [name, board] of Object.entries(cases)) {
+    if (original) {
+      await openOriginal(board);
+      want[name] = await browser.js("measure(current)");
+      if (!board.inbox) want[name].inbox = null;  // вихідна малює рамку нерозібраних завжди
+    }
+    await openCore(board);
+    const got = await browser.js("measure(current)"), off = Object.keys(got).filter(k => !isDeepStrictEqual(got[k], (want[name] || {})[k]));
+    say(!off.length, `${name}: координати ${original ? "вихідної дошки" : "еталона"}: карток ${Object.keys(got.cards).length}, площ ${Object.keys(got.areas).length}, ліній ${got.lines.length}, стрілок ${got.arrows.length}, записів ${Object.keys(got.records).length}` + (off.length ? "; різне: " + off : ""));
+    for (const [screen, ...size] of [["комп", 1920, 1080, false], ["телефон", 390, 780, true]]) {
+      await openCore(board, null, ...size);
+      await pause(500);
+      if (shots) { mkdirSync(shots, {recursive: true}); writeFileSync(join(shots, `${name}-${size[0]}.png`), await browser.shot()); }
+      const {crossings, ...found} = await browser.js("({...overlaps(current), ...collisions(current), ...steady()})"), bad = Object.entries(found).filter(q => q[1]);
+      say(!bad.length, `${name}, ${screen}: ${bad.length ? bad.map(q => q.join(" ")).join(", ") : Object.keys(found).length + " перевірок по нулях"}; перетинів ${crossings}`);
+    }
+  }
+  if (original) for (const [name, board] of Object.entries(cases).filter(q => q[1].inbox)) for (const size of [[1920, 1080, false], [390, 780, true]]) {
+    const seen = [];
+    await browser.still();  // без перельотів: після них браузер згладжує краї щоразу по-іншому
+    for (const open of [() => openOriginal(board, ...size), () => openCore(board, WORDS, ...size)]) {
+      await open();
+      const out = [];
+      for (const [scene, code] of SCENES) {
+        await browser.js(code + "; 0");
+        await pause(300);
+        out.push([scene, await browser.js("drawn()"), (await browser.shot()).toString("base64")]);
+      }
+      seen.push(out);
+    }
+    for (const [i, [scene]] of SCENES.entries()) {
+      const [a, b] = seen.map(q => q[i]), most = await apart(a[2], b[2]), odd = a[1].findIndex((s, n) => s !== b[1][n]);
+      say(odd < 0 && a[1].length === b[1].length, `${name}, ${size[0]}, ${scene}: намальовано те саме, шматків ${a[1].length}` + (odd < 0 ? "" : `; різне: ${a[1][odd]} ≠ ${b[1][odd]}`));
+      say(most <= NOISE, `${name}, ${size[0]}, ${scene}: знімок той самий, найбільша різниця точки ${most} з 255`);
+      if (shots && most > NOISE) seen.forEach((q, n) => writeFileSync(join(shots, `різне-${name}-${size[0]}-${scene}-${n ? "ядро" : "вихідна"}.png`), Buffer.from(q[i][2], "base64")));
+    }
+  }
+  if (original && args.includes("--golden")) {
+    if (failed) console.log("Еталон не записано: спершу все має збігтись.");
+    else writeFileSync(golden, "{\n" + Object.entries(want).map(([k, v]) => `"${k}": {\n` + Object.entries(v).map(q => ` "${q[0]}": ${JSON.stringify(q[1])}`).join(",\n") + "\n}").join(",\n") + "\n}\n");
+  }
+} finally {
+  await browser.close();
+  server.close();
+}
+console.log(failed ? `Не збіглось: ${failed}` : "Усе збіглось.");
+process.exitCode = failed ? 1 : 0;
