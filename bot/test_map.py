@@ -238,6 +238,35 @@ class Door(unittest.TestCase):
         self.assertEqual(got["page"]["entry"], "кнопка")
         self.assertNotIn('"token"', self.ask(path="/board.json")[1])
 
+    def test_task_from_the_page_field(self):
+        post = lambda project, own: json.loads(self.ask("POST", data={"id": project, "a": "task", "own": own})[1])
+        db = board.connect(self.home / "board.db")
+        self.addCleanup(db.close)
+        self.assertEqual(board.put_projects(db, ["Demo", "порожній", " "]), "")
+        self.assertTrue(board.put_projects(db, {"не": "список"}))
+        self.assertEqual(json.loads(self.ask(path="/board.json")[1])["projects"], ["demo", "порожній"])
+        self.assertFalse(post("чужий", "щось")["ok"])
+        self.assertFalse(post("порожній", " \n ")["ok"])
+        long = "зроби " + "дуже " * 40 + "довге\nі другий рядок"
+        got = post("порожній", long)
+        self.assertEqual(got["said"], "✅ Записав: №2 у «порожній».")
+        card = next(c for c in got["page"]["board"]["cards"] if c["id"] == "2")
+        self.assertEqual((card["status"], card["part"], card["title"][-1]), ("open", "задача", "…"))
+        self.assertIn("і другий рядок", card["text"])
+        self.assertEqual([b["say"] for b in got["page"]["buttons"]["2"]], ["готово", "відмова"])
+        # сесії проєкту вона видна зі своїм ключем, власнику окремо від того, що чекає на нього
+        self.assertEqual(board.unclosed(db, "порожній"),
+                         [{"id": 2, "project": "порожній", "key": "задача-2", "kind": "задача", "text": " ".join(long.split()), "state": "open"}])
+        said = board.listing(db, TODAY)
+        self.assertLess(said.index("Чекає на тебе"), said.index("Твої задачі сесіям (1)"))
+        self.assertNotIn("зроби", said.split("Твої задачі")[0])
+        # переписати її сесія не може, закрити може
+        row = {"project": "порожній", "key": "задача-2", "at": "2999-01-01T00:00:00+00:00"}
+        with db:
+            self.assertEqual(board.upsert(db, {**row, "text": "інше"}), "")
+            self.assertEqual(board.upsert(db, {**row, "done": "тести"}), "закрита")
+        self.assertEqual(board.unclosed(db, "порожній"), [])
+
     def test_answer_from_card_and_restart(self):
         origin = f"http://127.0.0.1:{self.server.server_port}"
         got = json.loads(self.ask("POST", data={"id": "1", "a": "готово"}, Origin=origin)[1])

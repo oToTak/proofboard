@@ -6,6 +6,7 @@
     python3 board.py list [проєкт]
     python3 board.py open [проєкт]    # незакриті картки з ключами, по JSON на рядок
     python3 board.py uni < uni.json    # замінити знімок навчання на карті (робить uni.py)
+    python3 board.py projects < names.json  # JSON-масив назв проєктів: куди ще можна кинути задачу зі сторінки
 
 Вхід із телефона (entry.py), лише коли в config.json є "entry":
     python3 board.py asks --after N [--wait S]          # запити після номера N; з --wait чекає на перший
@@ -20,6 +21,9 @@
 "next", "how" (може в кілька рядків), "where" (посилання, шлях чи програма), "options": [...], "from": "04.01" (не раніше), "due": "31.01" (строк), "done": "примітка",
 "removed": true}. Пара (project, key) одна: новіша картка оновлює стару; "done" закриває її з боку сесії.
 Закриту (зроблену чи відмовлену) картку новий текст не відкриває й не міняє: лише text "знову · …" або «N назад».
+Картка виду "задача" (ключ «задача-N») навпаки: її пише власник зі сторінки, а робить сесія проєкту. Сесія лише
+закриває її ("done") чи знімає ("removed"); текст лишається власника, і в «чекає на тебе» її нема.
+
 "after": на кого картка чекає: "ключ" картки свого проєкту або "проєкт/ключ" іншого. Спершу шукається точний ключ у своєму
 проєкті, інакше рядок ділиться по першій «/»; регістр назви проєкту не важить. Картки ще нема: зв'язок пропускається і
 запрацює, коли вона з'явиться.
@@ -63,6 +67,7 @@ HELP = """Як відповідати (рядок на картку, можна 
 CONTENT = ("kind", "text", "time", "after", "next", "how", "place", "options", "since", "due")  # place: поле "where" картки
 NUMBERS = {"один": 1, "перший": 1, "два": 2, "другий": 2, "три": 3, "третій": 3, "чотири": 4, "четвертий": 4,
            "пʼять": 5, "пятий": 5}
+TASK = "задача"
 LINE = re.compile(r"^\s*(?:№\s*)?(\d+)\s*(?:[.:)—-]\s*)?(.*)$", re.S)
 LIMIT = 4000
 
@@ -139,6 +144,8 @@ def upsert(db: sqlite3.Connection, card: dict) -> str:
         change(db, old, "done", "готово (сесія)" + (f": {note}" if note else ""), "")
         db.execute("UPDATE cards SET at=? WHERE id=?", (at, old["id"]))
         return "закрита"
+    if old and old["kind"] == TASK:
+        return ""  # задачу написав власник: той самий ключ із іншим текстом її не переписує
     text = clean(card.get("text"))
     again = re.match(r"знову\s*·\s*", text, re.I)
     if again:
@@ -169,11 +176,41 @@ def upsert(db: sqlite3.Connection, card: dict) -> str:
     return "оновлена"
 
 
+def add_task(db: sqlite3.Connection, project: str, text: str) -> int:
+    """Задача власника для сесії проєкту. Повертає номер картки."""
+    with db:
+        n = db.execute("INSERT INTO cards(project, key, at, kind, text, time, after, next, how, options, since, due)"
+                       " VALUES(?,'',?,?,?,'','[]','','','[]','','')", (project, now(), TASK, text)).lastrowid
+        db.execute("UPDATE cards SET key=? WHERE id=?", (f"{TASK}-{n}", n))
+    return n
+
+
+def projects(db: sqlite3.Connection) -> list[str]:
+    """Куди можна кинути задачу: проєкти з карток і ті, що прислала команда projects."""
+    row = db.execute("SELECT v FROM kv WHERE k='projects'").fetchone()
+    cards = db.execute("SELECT project FROM cards WHERE state != 'removed' ORDER BY id")
+    names: dict[str, str] = {}
+    for name in [r["project"] for r in cards] + (json.loads(row["v"]) if row else []):
+        names.setdefault(name.casefold(), name)  # пишеться так, як у картках: інакше сесія не впізнає свою
+    return sorted(names.values(), key=str.casefold)
+
+
+def put_projects(db: sqlite3.Connection, names) -> str:
+    """Замінити список проєктів. Повертає, що не так (тоді старий лишається), або ''."""
+    if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+        return "чекаю JSON-масив рядків"
+    with db:
+        db.execute("INSERT OR REPLACE INTO kv VALUES('projects', ?)",
+                   (json.dumps([n for n in map(clean, names) if n], ensure_ascii=False),))
+    return ""
+
+
 def unclosed(db: sqlite3.Connection, project: str = "") -> list[dict]:
     """Щоб сесія знала свої ключі й не заводила ту саму дію вдруге."""
     rows = db.execute("SELECT id, project, key, kind, text, state FROM cards"
                       " WHERE state NOT IN ('done', 'refused', 'removed') ORDER BY id")
-    return [dict(r) for r in rows if not project or r["project"].casefold() == project.casefold()]
+    return [{**dict(r), "text": clean(r["text"])} for r in rows
+            if not project or r["project"].casefold() == project.casefold()]
 
 
 def day(iso: str) -> str:
@@ -214,14 +251,14 @@ def line(db: sqlite3.Connection, card: sqlite3.Row) -> str:
 def split_open(db: sqlite3.Connection, today: dt.date, project: str = "") -> tuple[list, list]:
     ready, blocked = [], []
     for card in db.execute("SELECT * FROM cards ORDER BY project, id"):
-        if is_open(card, today) and (not project or project.casefold() in card["project"].casefold()):
+        if card["kind"] != TASK and is_open(card, today) and (not project or project.casefold() in card["project"].casefold()):
             waits = blockers(db, card)
             (blocked if waits else ready).append((card, waits) if waits else card)
     return ready, blocked
 
 
 def short(card: sqlite3.Row) -> str:
-    mark = "❓" if card["kind"] == "питання" else "▫️"
+    mark = {"питання": "❓", TASK: "▸"}.get(card["kind"], "▫️")
     text = card["text"]
     options = json.loads(card["options"] or "[]")
     if options:
@@ -235,7 +272,9 @@ def listing(db: sqlite3.Connection, today: dt.date, project: str = "") -> str:
     dated = [c for c in db.execute("SELECT * FROM cards WHERE state='open' AND since > ? ORDER BY since, id",
                                    (today.isoformat(),))
              if c["since"][:1].isdigit() and project.casefold() in c["project"].casefold()]
-    if not ready and not blocked and not dated:
+    tasks = [c for c in db.execute("SELECT * FROM cards WHERE state='open' AND kind=? ORDER BY id", (TASK,))
+             if project.casefold() in c["project"].casefold()]
+    if not ready and not blocked and not dated and not tasks:
         return "Нічого не чекає." if not project else f"По «{project}» нічого не чекає."
     out, last = [f"Чекає на тебе: {len(ready)}"], None
     for card in ready:
@@ -249,6 +288,9 @@ def listing(db: sqlite3.Connection, today: dt.date, project: str = "") -> str:
     if dated:
         out.append("\nЗгодом:")
         out += [f"з {day(c['since'])}: {short(c)}" for c in dated]
+    if tasks:
+        out.append(f"\nТвої задачі сесіям ({len(tasks)}):")
+        out += [f"{c['id']} ▸ {c['project']}: {clean(c['text'])}" for c in tasks]
     return "\n".join(out)
 
 
@@ -489,7 +531,7 @@ def report_closed(config: dict, cards: list) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=("run", "add", "answers", "list", "open", "uni", "uni-show", "asks", "alive", "take", "said"))
+    ap.add_argument("command", choices=("run", "add", "answers", "list", "open", "projects", "uni", "uni-show", "asks", "alive", "take", "said"))
     ap.add_argument("project", nargs="?", default="")
     ap.add_argument("--after", type=int, default=0)
     ap.add_argument("--wait", type=float, default=0)
@@ -535,6 +577,10 @@ def main(argv: list[str] | None = None) -> int:
     elif a.command == "open":
         for row in unclosed(db, a.project):
             print(json.dumps(row, ensure_ascii=False))
+    elif a.command == "projects":
+        if problem := put_projects(db, json.load(sys.stdin)):
+            print(problem, file=sys.stderr)
+            return 1
     elif a.command == "uni":
         import adapter  # тут, бо він сам бере board
 

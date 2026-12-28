@@ -54,7 +54,7 @@ def content(db: sqlite3.Connection, today: dt.date) -> dict:
     cards = []
     for c in live:
         n = c["id"]
-        card = {"id": str(n), "code": f"№{n}", "dir": keys[c["project"].casefold()], "title": c["text"],  # код той самий, що в боті
+        card = {"id": str(n), "code": f"№{n}", "dir": keys[c["project"].casefold()], "title": _title(c),  # код той самий, що в боті
                 "status": "now" if n in ready else "done" if c["state"] in CLOSED else "open",
                 "part": " · ".join(filter(None, (c["kind"], c["time"]))), "text": "\n\n".join(_about(c)), "reports": said.get(n, [])}
         if (first := min(chains[n])) in records:
@@ -117,6 +117,14 @@ def _waits(db: sqlite3.Connection, live: list[sqlite3.Row]) -> dict[int, list[in
     return waits
 
 
+def _title(c: sqlite3.Row) -> str:
+    """Задача своїми словами буває довга й у кілька рядків: на картці початок, цілком у подробицях."""
+    if c["kind"] != board.TASK:
+        return c["text"]
+    first = c["text"].split("\n", 1)[0]
+    return first if len(first) <= 140 else first[:139].rstrip() + "…"
+
+
 def _copied(name: str, value: str) -> str:
     """Підпис і блок, який можна скопіювати (команда, шлях)."""
     body = "\n".join(x for x in value.splitlines() if not x.lstrip().startswith("```"))
@@ -127,7 +135,8 @@ def _about(c: sqlite3.Row) -> list[str]:
     """Подробиці картки, абзац на кожну."""
     place, how = c["place"] or "", c["how"] or ""
     pairs = (("Не раніше", board.day(c["since"] or "")), ("Строк", board.day(c["due"] or "")))
-    out = [f"{name}: {value}" for name, value in pairs if value]
+    out = [c["text"]] if _title(c) != c["text"] else []
+    out += [f"{name}: {value}" for name, value in pairs if value]
     if place:  # адреса стає посиланням; шлях чи назву програми браузер не відкриє, тож їх копіюють
         out.append(f"Де: {place}" if place.startswith(("http://", "https://")) else _copied("Де", place))
     if how:
@@ -144,10 +153,10 @@ def _record(chain: list[sqlite3.Row], waits: dict[int, list[int]], said: dict[in
         order.append(next(c for c in rest if not {r["id"] for r in rest} & set(waits[c["id"]])))
     text = []
     for c in order:
-        text += [f"## №{c['id']} {c['text']}"] if len(order) > 1 else []
+        text += [f"## №{c['id']} {_title(c)}"] if len(order) > 1 else []
         text += [f"Відповідь: {board.clean(c['answer']) or 'готово'}", *_about(c)]
     closed = max((said[c["id"]][0]["when"] for c in order if c["id"] in said), default="")
-    return {"id": f"r{chain[0]['id']}", "dir": keys[chain[0]["project"].casefold()], "title": order[-1]["text"],
+    return {"id": f"r{chain[0]['id']}", "dir": keys[chain[0]["project"].casefold()], "title": _title(order[-1]),
             "facts": [["Картка" if len(order) == 1 else "Картки", ", ".join(f"№{c['id']}" for c in order)],
                       ["Відповідь", board.clean(order[-1]["answer"]) or "готово"], *([["Закрито", board.day(closed[:10])]] if closed else [])],
             "text": "\n\n".join(text)}
@@ -158,6 +167,8 @@ def buttons(card: sqlite3.Row) -> list[dict]:
     back = [{"text": "Назад", "say": "назад"}] if card["state"] != "open" else []
     if card["state"] in CLOSED:
         return back
+    if card["kind"] == board.TASK:  # власна задача: її роблять сесії, тут лише прибрати чи закрити самому
+        return [{"text": "Зроблено", "say": "готово"}, {"text": "Не треба", "say": "відмова"}, *back]
     if options := json.loads(card["options"] or "[]"):
         out = [{"text": f"{i}) {o}", "say": str(i)} for i, o in enumerate(options, 1)]
     elif card["kind"] == "питання":

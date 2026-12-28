@@ -38,6 +38,20 @@ def answer(db, data: dict, today: dt.date) -> str:
         return board.answer_line(db, int(n), action, today)
 
 
+def task(db, project: str, text: str) -> str:
+    """Задача з поля на сторінці в проєкт зі списку."""
+    text = board.lines(text)[:4000]
+    if project not in board.projects(db):
+        return "❓ Нема такого проєкту: вибери зі списку."
+    if not text:
+        return "❓ Напиши саму задачу."
+    return f"✅ Записав: №{board.add_task(db, project, text)} у «{project}»."
+
+
+def shown(db) -> dict:
+    return {**adapter.page(db, dt.date.today()), "projects": board.projects(db)}
+
+
 def label(home: Path) -> str:
     """Напис кнопки входу з config.json; нема файла чи ключа: кнопки нема."""
     try:
@@ -82,10 +96,10 @@ def handler(home: Path):
                 return self.send_error(404)
             db = board.connect(home / "board.db")
             try:
-                shown = adapter.page(db, dt.date.today())
+                page = shown(db)
             finally:
                 db.close()
-            self.give_json({**shown, "entry": label(home), "version": version()})
+            self.give_json({**page, "entry": label(home), "version": version()})
 
         def do_POST(self):
             # тіло читаємо навіть перед відмовою: з непрочитаним Windows рве з'єднання, і відповідь 403 губиться
@@ -104,12 +118,14 @@ def handler(home: Path):
                 name = label(home)
                 if data.get("a") == "entry":  # та сама кнопка, що й у боті
                     said = entry.press(db, name, dt.datetime.now(dt.timezone.utc)) if name else ""
+                elif data.get("a") == "task":
+                    said = task(db, data.get("id", ""), data.get("own", ""))
                 else:
                     said = answer(db, data, dt.date.today())
-                shown = adapter.page(db, dt.date.today())
+                page = shown(db)
             finally:
                 db.close()
-            self.give_json({"said": said, "ok": bool(said) and not said.startswith("❓"), "page": {**shown, "entry": name, "version": version()}})
+            self.give_json({"said": said, "ok": bool(said) and not said.startswith("❓"), "page": {**page, "entry": name, "version": version()}})
 
         def log_message(self, *args):
             pass

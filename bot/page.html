@@ -13,12 +13,30 @@ border-radius:12px;background:#22272c;color:#fff;font-size:16px;line-height:1.35
 #said span{flex:1;min-width:0;max-height:30vh;overflow:auto}
 #said button{flex:none;padding:8px 12px;border-radius:9px;background:#fff;color:#14171a;font-weight:600}
 #tools{gap:8px}
+#task{width:min(620px,calc(100vw - 20px));max-height:calc(100dvh - 20px);box-sizing:border-box;margin:auto;padding:16px;border:0;border-radius:16px;box-shadow:0 8px 40px rgba(20,23,26,.35);color:#14171a;background:#fff}
+#task::backdrop{background:rgba(20,23,26,.35)}
+#task header{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;font-size:20px;font-weight:700}
+#task header button{width:40px;height:40px;font-size:26px;line-height:1}
+#task .chips{display:flex;flex-wrap:wrap;gap:6px;max-height:34vh;overflow:auto;margin-bottom:10px}
+#task .chips button{padding:8px 12px;border:1.5px solid #cfd5d8;border-radius:999px;background:#fff;font-size:15px}
+#task .chips button[aria-pressed=true]{border-color:#14171a;background:#14171a;color:#fff}
+#task textarea{display:block;box-sizing:border-box;width:100%;min-height:7em;padding:10px 12px;border:1.5px solid #cfd5d8;border-radius:12px;font:inherit;font-size:18px;line-height:1.4;resize:vertical}
+#task .send{width:100%;margin-top:10px;padding:12px;border-radius:12px;background:#14171a;color:#fff;font-size:17px;font-weight:600}
+#task .send:disabled{opacity:.45}
+#task p{margin:8px 0 0;color:#b3261e;font-weight:600}
 </style>
 <script src="map.js" defer></script>
 <script src="board.js" defer></script>
 </head>
 <body>
 <div id="said" role="status" hidden><span></span><button type="button">Скасувати</button></div>
+<dialog id="task" aria-label="Нова задача">
+  <header>Задача в проєкт<button type="button" class="shut" title="Закрити">×</button></header>
+  <div class="chips"></div>
+  <textarea placeholder="Що зробити"></textarea>
+  <p hidden></p>
+  <button type="button" class="send">Додати</button>
+</dialog>
 <script>
 "use strict";
 const said = document.getElementById("said"), undo = said.querySelector("button");
@@ -34,6 +52,46 @@ function note(text, card) {  // card: яку картку можна тут же
 }
 said.onclick = e => { if (e.target !== undo) said.hidden = true; };
 
+/* Задача в проєкт: сесія того проєкту побачить її на старті. Набране зберігається, доки не відправлене (поганий зв'язок на вулиці) */
+const dialog = document.getElementById("task"), idea = dialog.querySelector("textarea"), chips = dialog.querySelector(".chips");
+const sendTask = dialog.querySelector(".send"), wrong = dialog.querySelector("p");
+let target = "", asked = 0;
+function choose(name) {
+  target = name;
+  for (const b of chips.children) b.setAttribute("aria-pressed", b.textContent === target);
+  ready();
+}
+const ready = () => { sendTask.disabled = !target || !idea.value.trim(); sendTask.textContent = target ? "Додати в " + target : "Вибери проєкт"; };
+function askTask(name = "") {
+  chips.replaceChildren(...page.projects.map(project => {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = project; b.onclick = () => choose(project);
+    return b;
+  }));
+  idea.value = localStorage.getItem("draft") || "";
+  wrong.hidden = true;
+  asked = performance.now();
+  dialog.showModal();
+  choose(name);
+  if (name) idea.focus();
+}
+// після дотику по дошці браузер шле ще й click у ту саму точку, а там уже кнопка щойно відкритого вікна
+dialog.addEventListener("click", e => { if (performance.now() - asked < 400) { e.preventDefault(); e.stopPropagation(); } }, true);
+dialog.querySelector(".shut").onclick = () => dialog.close();
+idea.oninput = () => { localStorage.setItem("draft", idea.value); ready(); };
+idea.onkeydown = e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) sendTask.click(); };
+sendTask.onclick = async () => {
+  if (sendTask.disabled) return;
+  sendTask.disabled = true;
+  const failed = await send(target, "task", idea.value);
+  wrong.textContent = failed || ""; wrong.hidden = !failed;
+  if (!failed) { localStorage.removeItem("draft"); idea.value = ""; dialog.close(); }
+  ready();
+};
+// шлях на моєму комп'ютері: відкриває pc/open.py, зареєстрований там як схема boardopen: (на телефоні посилання нема)
+const onPc = /Windows/.test(navigator.userAgent) && matchMedia("(pointer: fine)").matches;
+const opener = text => onPc && /^[A-Za-z]:[\\/][^\n"*?<>|]*$/.test(text) ? "boardopen:" + encodeURIComponent(text) : null;
+
 // код на сервері оновили: старий із новими даними може впасти й мовчки лишитись старим, тож беремо сторінку заново
 const outdated = next => Boolean(page) && next.version !== page.version && (location.reload(), true);
 function show(next) {
@@ -48,7 +106,13 @@ function show(next) {
     texts: {states: {open: "ще чекає", now: "можна зараз", done: "закрито"}, nowMore: "", reports: "Відповіді", noReport: "Відповіді нема.",
       history: n => "Закриті картки: " + n},
     actions: card => (page.buttons[card.id] || []).map(b => ({text: b.text, ask: b.ask, run: own => send(card.id, b.say, own)})),
+    add: {title: "Задача в цей проєкт", has: d => page.projects.includes(d.name), run: d => askTask(d.name)},
+    opener,
   });
+  const more = document.createElement("button");
+  more.type = "button"; more.textContent = "+ задача";
+  more.onclick = () => askTask();
+  document.getElementById("tools").prepend(more);
   if (page.entry) {  // кнопка входу поруч із «Уся дошка»
     const b = document.createElement("button");
     b.type = "button"; b.textContent = page.entry;
@@ -65,14 +129,14 @@ async function send(id, say, own = "") {
   const got = await answer.json();
   if (!got.ok) return got.said;
   show(got.page);
-  note(got.said, say === "назад" ? null : id);  // id порожній: кнопка входу, скасовувати нема чого
+  note(got.said, say === "назад" || say === "task" ? null : id);  // id порожній: кнопка входу, скасовувати нема чого
 }
 async function load() {
   try {
     const answer = await fetch("board.json");
     if (!answer.ok) throw new Error(answer.status);
     const next = await answer.json();
-    if (!page || !Board.busy()) show(next);
+    if (!page || !(Board.busy() || dialog.open)) show(next);
   } catch (e) { if (!page) note("Дошка не завантажилась (" + e.message + "). Онови сторінку."); }
 }
 addEventListener("DOMContentLoaded", load);

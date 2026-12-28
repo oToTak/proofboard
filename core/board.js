@@ -176,10 +176,12 @@ function rich(tag, cls, text) {  // **жирне** й адреси в текст
   });
   return e;
 }
-// текст, який копіюють: команда чи шлях. Адреси всередині лишаються посиланнями
+// текст, який копіюють: команда чи шлях. Адреси всередині лишаються посиланнями; увесь блок теж, коли сторінка вміє
+// його відкрити (options.opener(текст) → href: напр. шлях на комп'ютері власника)
 function copied(text) {
-  const e = el("div", "copyable"), pre = el("pre"), b = el("button", "", "Копіювати");
-  pre.append(...text.split(/(https?:\/\/[^\s<>"]*[^\s<>".,;:!?)])/i).map((q, n) => n % 2 ? anchor(q, q) : q).filter(Boolean));
+  const e = el("div", "copyable"), pre = el("pre"), b = el("button", "", "Копіювати"), href = options.opener && options.opener(text);
+  if (href) { const a = el("a", "", text); a.href = href; pre.append(a); }  // без нової вкладки: своя схема лишила б порожню
+  else pre.append(...text.split(/(https?:\/\/[^\s<>"]*[^\s<>".,;:!?)])/i).map((q, n) => n % 2 ? anchor(q, q) : q).filter(Boolean));
   b.type = "button";
   b.onclick = () => navigator.clipboard.writeText(text).then(() => { b.textContent = "Скопійовано"; }, () => getSelection().selectAllChildren(pre));
   e.append(pre, b);
@@ -590,6 +592,7 @@ function render(scroll) {
       label.append(first);
       if (rest.length) label.append(el("span", "beside", "\u00a0" + rest.join(" ")));
       label.append(el("i", "", a.dir.mark));
+      if (options.add && options.add.has(a.dir)) { const plus = el("b", "add", "+"); plus.title = options.add.title; label.append(plus); }
       if (rest.length) { const under = el("span", "under", rest.join(" ")); under.setAttribute("aria-hidden", "true"); label.append(under); }
       labels.set(k, label); ideas.set(k, list);
       planes.heads.append(label); planes.near.append(list);
@@ -934,6 +937,10 @@ function targetAt(cx, cy) {
     for (const [id, r] of current.recs) if (hit(r, p)) return {do: "rec", id, rects: [r]};
     for (const [id, r] of current.inbox ? current.inbox.slips : []) if (hit(r, p)) return {do: "slip", id, rects: [r]};
     for (const a of current.areas) if ((a.dir.ideas || []).length && hit(a.list, p)) return {do: "ideas", id: a.dir.key, rects: [a.list]};
+    for (const [id, e] of labels) {  // назва з «+»: додати в цей напрямок
+      const r = e.querySelector(".add") && e.getBoundingClientRect();
+      if (r && cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom) return {do: "add", id, rects: []};
+    }
   } else {
     const a = regions().find(q => q.rects.some(r => hit(r, p)));
     if (a) return {do: "dir", id: a.key, at: p, rects: a.rects};
@@ -944,6 +951,7 @@ function act(t) {
   if (flying) return;
   if (KINDS[t.do]) { opened = performance.now(); open({[t.do]: t.id}); }
   else if (t.do === "dir") move(dirView(t.id, t.at), "fly");
+  else if (t.do === "add") { opened = performance.now(); options.add.run(DIR.get(t.id)); }
   else if (page) close();
   else if (!near() && (filter.dir || filter.person !== null)) choose({});
   else move(wholeView(), "fly");

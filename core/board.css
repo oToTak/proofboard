@@ -79,6 +79,8 @@ path{fill:none;stroke-linejoin:round}
 .label i,.heads i{display:inline-block;font-style:normal;color:#fff;background:var(--own);border-radius:.25em;font-size:.72em;line-height:1.35;padding:0 .35em}
 .label i{margin-left:.45em;vertical-align:.12em;transition:opacity .2s}
 .no-near .label i{opacity:0}
+.label .add{display:inline-block;width:1.15em;margin-left:.45em;border:2px solid var(--own);border-radius:50%;color:var(--own);font-size:.8em;line-height:1.05em;text-align:center;transition:opacity .2s}
+.no-near .label .add{opacity:0}
 .label .under{position:absolute;left:0;top:100%;margin-top:-.12em}
 .label span{transition:opacity .2s}
 .label:not(.stacked) .under,.label.stacked .beside{opacity:0}
@@ -149,6 +151,7 @@ button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:poin
 #sheet h2{margin:38px 0 8px;font-size:27px;line-height:1.2}
 #sheet p{margin:0 0 12px}
 .copyable{display:flex;flex-direction:column;align-items:flex-end;gap:6px;margin:0 0 14px}
+.copyable pre a{color:var(--accent)}
 .copyable pre{align-self:stretch;margin:0;padding:10px 14px;border-radius:12px;background:#f1f3f4;font:16px/1.45 Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
 .copyable button{padding:6px 12px;border-radius:9px;border:1.5px solid var(--line);background:#fff;font-size:14px;font-weight:600}
 #sheet ol,#sheet ul{margin:0 0 12px;padding-left:28px}
