@@ -270,7 +270,7 @@ function readCard(c) {
   const where = el("div", "where"), state = el("div", "state"), s = stateOf(c), out = [where, el("h1", "", c.title), state];
   where.append(codeTag(c), [DIR.get(c.dir).name, c.part].filter(Boolean).join(" · "));
   state.dataset.s = s;
-  state.append(el("span", "", TEXTS.states[s]));
+  state.append(el("span", "", c.says || TEXTS.states[s]));
   if (c.who != null) state.append(person(c.who));
   out.push(...deeds(c, state));
   out.push(...bodyOf(c.text).map(blockOf));

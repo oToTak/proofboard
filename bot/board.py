@@ -5,9 +5,16 @@
     python3 board.py answers --after N # події відповідей після номера N, по JSON на рядок
     python3 board.py list [проєкт]
     python3 board.py open [проєкт]    # незакриті картки з ключами, по JSON на рядок
+    python3 board.py uni < uni.json    # замінити знімок навчання на карті (робить uni.py)
+
+Вхід із телефона (entry.py), лише коли в config.json є "entry":
+    python3 board.py asks --after N [--wait S]          # запити після номера N; з --wait чекає на перший
+    python3 board.py alive --host pc|london --presence yes|no   # мітка «живий»; друкує мітки всіх
+    python3 board.py take --id K --host pc|london       # забрати запит; уже взятий: код 1
+    python3 board.py said --id K < текст                # написати власнику в чат
 
 Тека даних: BOARD_HOME (типово ~/.board): board.db і config.json {"token": "...", "owner": <id чату власника>},
-за бажанням "port" (увімкнути сторінку web.py) і "url" (її адреса для кнопки в чаті).
+за бажанням "port" (увімкнути сторінку web.py), "url" (її адреса для кнопки в чаті) і "entry" (напис кнопки входу).
 
 Картка: {"project", "key", "kind": "дія"|"питання", "text", "at": ISO-час, і за потреби "time", "after": [ключі],
 "next", "how", "options": [...], "from": "04.01" (не раніше), "due": "31.01" (строк), "done": "примітка",
@@ -34,6 +41,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+
+import entry
 
 HELP = """Як відповідати (рядок на картку, можна кілька в одному повідомленні)
 
@@ -71,6 +80,8 @@ def connect(path: str | Path) -> sqlite3.Connection:
             id INTEGER PRIMARY KEY AUTOINCREMENT, card INTEGER, at TEXT, state TEXT, answer TEXT, until TEXT,
             prev_state TEXT, prev_answer TEXT, prev_until TEXT, undone INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
+        CREATE TABLE IF NOT EXISTS asks(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, kind TEXT, text TEXT, taken TEXT);
     """)
     return db
 
@@ -387,16 +398,17 @@ def pieces(text: str) -> list[str]:
     return out + [part]
 
 
-KEYBOARD = json.dumps({"keyboard": [[{"text": "Дошка"}, {"text": "Допомога"}]], "resize_keyboard": True,
-                       "is_persistent": True}, ensure_ascii=False)
+def keyboard(label: str = "") -> str:
+    rows = [[{"text": "Дошка"}, {"text": "Допомога"}]] + ([[{"text": label}]] if label else [])
+    return json.dumps({"keyboard": rows, "resize_keyboard": True, "is_persistent": True}, ensure_ascii=False)
 
 
-def say(token: str, chat: int, text: str, url: str = "") -> list:
+def say(token: str, chat: int, text: str, url: str = "", label: str = "") -> list:
     """Повідомлення власнику з кнопками внизу; з url під останньою частиною кнопка на сторінку дошки."""
     parts = pieces(text)
     link = json.dumps({"inline_keyboard": [[{"text": "Відкрити дошку", "url": url}]]}, ensure_ascii=False)
     return [api(token, "sendMessage", chat_id=chat, text=part,
-                reply_markup=link if url and i == len(parts) else KEYBOARD) for i, part in enumerate(parts, 1)]
+                reply_markup=link if url and i == len(parts) else keyboard(label)) for i, part in enumerate(parts, 1)]
 
 
 def api(token: str, method: str, **params):
@@ -408,21 +420,25 @@ def api(token: str, method: str, **params):
         raise OSError(f"{method}: HTTP {e.code}") from None
 
 
-def handle(db: sqlite3.Connection, token: str, owner: int, update: dict, url: str = "") -> None:
+def handle(db: sqlite3.Connection, token: str, owner: int, update: dict, url: str = "", label: str = "") -> None:
     message = update.get("message") or {}
     if message.get("chat", {}).get("id") != owner or message.get("from", {}).get("id") != owner:
         if message:
             print("повідомлення не від власника, пропущено", file=sys.stderr, flush=True)
         return  # чужим бот не відповідає
     text = message.get("text")
+    if label and text and (said := entry.message(db, label, text)):
+        say(token, owner, said, label=label)
+        return
     out = reply(db, text) if text else "Читаю лише текст."
-    is_board = (text or "").strip().casefold().startswith(("дошка", "/board"))
-    sent = say(token, owner, out, url if is_board else "")
     command = (text or "").strip().casefold()
+    if label and out == HELP:
+        out += entry.help_text(label)
+    sent = say(token, owner, out, url if command.startswith(("дошка", "/board")) else "", label)
     if command in ("/start", "допомога", "/help"):
         api(token, "pinChatMessage", chat_id=owner, message_id=sent[0]["message_id"], disable_notification="true")
     if command == "/start":
-        say(token, owner, listing(db, dt.date.today()), url)
+        say(token, owner, listing(db, dt.date.today()), url, label)
 
 
 def run(db: sqlite3.Connection, config: dict) -> None:
@@ -443,7 +459,7 @@ def run(db: sqlite3.Connection, config: dict) -> None:
             continue
         for update in updates:
             try:
-                handle(db, token, owner, update, config.get("url", ""))
+                handle(db, token, owner, update, config.get("url", ""), config.get("entry", ""))
             except Exception as e:  # одне зле повідомлення не спиняє бота
                 print(f"повідомлення: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
             with db:
@@ -455,17 +471,24 @@ def report_closed(config: dict, cards: list) -> None:
     text = "\n".join(f"✅ №{c['id']} закрила сесія {c['project']}: {c['text']}  (повернути: {c['id']} назад)"
                      for c in cards)
     try:
-        say(config["token"], int(config["owner"]), text)
+        say(config["token"], int(config["owner"]), text, label=config.get("entry", ""))
     except OSError as e:
         print(e, file=sys.stderr)
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=("run", "add", "answers", "list", "open"))
+    ap.add_argument("command", choices=("run", "add", "answers", "list", "open", "uni", "asks", "alive", "take", "said"))
     ap.add_argument("project", nargs="?", default="")
     ap.add_argument("--after", type=int, default=0)
+    ap.add_argument("--wait", type=float, default=0)
+    ap.add_argument("--id", type=int)
+    ap.add_argument("--host", choices=tuple(entry.HOSTS))
+    ap.add_argument("--presence", choices=("yes", "no"))
     a = ap.parse_args(argv)
+    need = {"alive": ("host", "presence"), "take": ("id", "host"), "said": ("id",)}.get(a.command, ())
+    if missing := [f"--{name}" for name in need if getattr(a, name) is None]:
+        ap.error(f"{a.command}: бракує {', '.join(missing)}")
     for stream in (sys.stdin, sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8", errors="replace")
     home = Path(os.environ.get("BOARD_HOME") or Path.home() / ".board")
@@ -501,6 +524,26 @@ def main(argv: list[str] | None = None) -> int:
     elif a.command == "open":
         for row in unclosed(db, a.project):
             print(json.dumps(row, ensure_ascii=False))
+    elif a.command == "uni":
+        import adapter  # тут, бо він сам бере board
+
+        if problem := adapter.put_uni(db, json.load(sys.stdin)):
+            print(problem, file=sys.stderr)
+            return 1
+    elif a.command == "asks":
+        for row in entry.asks(db, a.after, a.wait):
+            print(json.dumps(row, ensure_ascii=False))
+    elif a.command == "alive":
+        print(json.dumps(entry.alive(db, a.host, a.presence == "yes")))
+    elif a.command == "take":
+        return 0 if entry.take(db, a.id, a.host) else 1
+    elif a.command == "said":
+        text = sys.stdin.read().strip()
+        if not text or not db.execute("SELECT 1 FROM asks WHERE id=?", (a.id,)).fetchone():
+            print("нема тексту або такого запиту", file=sys.stderr)
+            return 1
+        config = json.loads((home / "config.json").read_text(encoding="utf-8"))
+        say(config["token"], int(config["owner"]), text, label=config.get("entry", ""))
     else:
         print(listing(db, dt.date.today(), a.project))
     return 0

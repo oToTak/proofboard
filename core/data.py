@@ -42,6 +42,7 @@ CARD = shape("id dir title status", id=ID, dir=KEY, title=NAME,
              record={"type": ["string", "null"], "description": "id запису, яким картка стане в архіві"},
              part={"type": "string", "description": "дрібний підпис біля напрямку"},
              code={"type": "string", "description": "свій код замість «Сю 2.1»"}, when=WHEN,
+             says={"type": "string", "description": "свої слова про стан цієї картки замість texts.states"},
              reports={"type": "array", "items": REPORT})
 LINK = shape("a b t", a=ID, b=ID, t={"type": "string", "enum": ["d", "s", "w"],
              "description": "d: a чекає на b; s: сильний зв'язок без порядку; w: слабкий"})

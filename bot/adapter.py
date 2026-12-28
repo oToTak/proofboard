@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 import board
+import uni
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # board.py запускають файлом, тож кореня репо в шляхах нема
 import core  # noqa: E402
@@ -59,9 +60,26 @@ def content(db: sqlite3.Connection, today: dt.date) -> dict:
         if (first := min(chains[n])) in records:
             card["record"] = records[first]["id"]
         cards.append(card)
-    return {"dirs": dirs, "people": [], "cards": cards, "records": list(records.values()), "inbox": None,
+    row = db.execute("SELECT v FROM kv WHERE k='uni'").fetchone()
+    areas, topics = uni.shown(json.loads(row["v"])) if row else ([], [])
+    return {"dirs": dirs + areas, "people": [], "cards": cards + topics, "records": list(records.values()), "inbox": None,
             "links": [{"a": str(a), "b": str(b), "t": "d"} for a, before in (waits | _decor(db, live, waits)).items()
                       for b in before]}
+
+
+def put_uni(db: sqlite3.Connection, data: dict) -> str:
+    """Замінити знімок навчання. Повертає, що не так (тоді старий лишається), або ''."""
+    try:
+        dirs, cards = uni.shown(data)
+    except (KeyError, TypeError) as e:
+        return f"знімок не того вигляду: {type(e).__name__} {e}"
+    if not dirs:
+        return "знімок порожній"
+    if found := core.check({"dirs": dirs, "people": [], "cards": cards, "links": [], "records": []}):
+        return "; ".join(found[:5])
+    with db:
+        db.execute("INSERT OR REPLACE INTO kv VALUES('uni', ?)", (json.dumps(data, ensure_ascii=False),))
+    return ""
 
 
 def _decor(db: sqlite3.Connection, live: list[sqlite3.Row], waits: dict[int, list[int]]) -> dict[int, list[int]]:
