@@ -4,6 +4,7 @@ import datetime as dt
 import unittest
 
 import board
+import web
 
 TODAY = dt.date(2030, 5, 10)
 
@@ -89,6 +90,15 @@ class Board(unittest.TestCase):
         self.db.execute("UPDATE cards SET at='1999-01-01' WHERE id=2")
         board.upsert(self.db, late)
         self.assertEqual(self.state(2)["state"], "done")
+
+    def test_page_answers_like_chat(self):
+        board.upsert(self.db, card("x", text="<b>злий</b>"))
+        self.assertNotIn("<b>злий", web.page(self.db, TODAY))
+        self.assertIn("✅ №1", web.answer(self.db, {"id": "1", "a": "1"}, TODAY))
+        self.assertIn("✅ №2: свій: так вийшло", web.answer(self.db, {"id": "2", "a": "свій", "own": "так вийшло"}, TODAY))
+        self.assertIn("Ти відповів", web.page(self.db, TODAY))
+        web.answer(self.db, {"id": "2", "a": "назад"}, TODAY)
+        self.assertEqual(self.state(2)["state"], "open")
 
     def test_answers_export(self):
         self.say("1 2")

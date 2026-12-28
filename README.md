@@ -15,4 +15,9 @@ A single-owner Telegram bot: action and question cards, answered with one line e
 2. `python3 bot/board.py run`
 3. Картки: `python3 bot/board.py add < cards.jsonl`; відповіді: `python3 bot/board.py answers --after 0`.
 
+Сторінка дошки (`bot/web.py`): додай у `config.json` `"port": 8310` і дай її своїм пристроям через
+`tailscale serve --bg --https=8443 http://127.0.0.1:8310` (без Tailscale вона зачинена).
+
+The web page is owner-only and meant to sit behind `tailscale serve`; without its identity header it returns 403.
+
 Тести / tests: `python -m unittest discover -s bot`

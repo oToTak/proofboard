@@ -5,7 +5,8 @@
     python3 board.py answers --after N # події відповідей після номера N, по JSON на рядок
     python3 board.py list [проєкт]
 
-Тека даних: BOARD_HOME (типово ~/.board): board.db і config.json {"token": "...", "owner": <id чату власника>}.
+Тека даних: BOARD_HOME (типово ~/.board): board.db і config.json {"token": "...", "owner": <id чату власника>},
+за бажанням "port" (увімкнути сторінку web.py) і "url" (її адреса для кнопки в чаті).
 
 Картка: {"project", "key", "kind": "дія"|"питання", "text", "at": ISO-час, і за потреби "time", "after": [ключі],
 "next", "how", "options": [...], "from": "04.01" (не раніше), "due": "31.01" (строк), "done": "примітка",
@@ -22,6 +23,7 @@ import os
 import re
 import sqlite3
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -361,9 +363,12 @@ KEYBOARD = json.dumps({"keyboard": [[{"text": "Дошка"}, {"text": "Допо�
                        "is_persistent": True}, ensure_ascii=False)
 
 
-def say(token: str, chat: int, text: str) -> list:
-    """Повідомлення власнику з кнопками внизу."""
-    return [api(token, "sendMessage", chat_id=chat, text=part, reply_markup=KEYBOARD) for part in pieces(text)]
+def say(token: str, chat: int, text: str, url: str = "") -> list:
+    """Повідомлення власнику з кнопками внизу; з url під останньою частиною кнопка на сторінку дошки."""
+    parts = pieces(text)
+    link = json.dumps({"inline_keyboard": [[{"text": "Відкрити дошку", "url": url}]]}, ensure_ascii=False)
+    return [api(token, "sendMessage", chat_id=chat, text=part,
+                reply_markup=link if url and i == len(parts) else KEYBOARD) for i, part in enumerate(parts, 1)]
 
 
 def api(token: str, method: str, **params):
@@ -375,7 +380,7 @@ def api(token: str, method: str, **params):
         raise OSError(f"{method}: HTTP {e.code}") from None
 
 
-def handle(db: sqlite3.Connection, token: str, owner: int, update: dict) -> None:
+def handle(db: sqlite3.Connection, token: str, owner: int, update: dict, url: str = "") -> None:
     message = update.get("message") or {}
     if message.get("chat", {}).get("id") != owner or message.get("from", {}).get("id") != owner:
         if message:
@@ -383,12 +388,13 @@ def handle(db: sqlite3.Connection, token: str, owner: int, update: dict) -> None
         return  # чужим бот не відповідає
     text = message.get("text")
     out = reply(db, text) if text else "Читаю лише текст."
-    sent = say(token, owner, out)
+    is_board = (text or "").strip().casefold().startswith(("дошка", "/board"))
+    sent = say(token, owner, out, url if is_board else "")
     command = (text or "").strip().casefold()
     if command in ("/start", "допомога", "/help"):
         api(token, "pinChatMessage", chat_id=owner, message_id=sent[0]["message_id"], disable_notification="true")
     if command == "/start":
-        say(token, owner, listing(db, dt.date.today()))
+        say(token, owner, listing(db, dt.date.today()), url)
 
 
 def run(db: sqlite3.Connection, config: dict) -> None:
@@ -409,7 +415,7 @@ def run(db: sqlite3.Connection, config: dict) -> None:
             continue
         for update in updates:
             try:
-                handle(db, token, owner, update)
+                handle(db, token, owner, update, config.get("url", ""))
             except Exception as e:  # одне зле повідомлення не спиняє бота
                 print(f"повідомлення: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
             with db:
@@ -438,7 +444,12 @@ def main(argv: list[str] | None = None) -> int:
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
     db = connect(home / "board.db")
     if a.command == "run":
-        run(db, json.loads((home / "config.json").read_text(encoding="utf-8")))
+        config = json.loads((home / "config.json").read_text(encoding="utf-8"))
+        if config.get("port"):
+            import web  # тут, бо він сам бере board
+
+            threading.Thread(target=web.serve(home, int(config["port"])).serve_forever, daemon=True).start()
+        run(db, config)
     elif a.command == "add":
         done: dict[str, int] = {}
         closed = []
