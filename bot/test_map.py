@@ -238,6 +238,24 @@ class Door(unittest.TestCase):
         self.assertEqual(got["page"]["entry"], "кнопка")
         self.assertNotIn('"token"', self.ask(path="/board.json")[1])
 
+    def test_refresh_from_the_page(self):
+        post = lambda: json.loads(self.ask("POST", data={"id": "", "a": "refresh"})[1])
+        data = lambda: json.loads(self.ask(path="/board.json")[1])
+        self.assertEqual((data()["collector"], data()["refreshed"]), (False, None))
+        first = post()
+        self.assertEqual((first["ok"], first["said"].split(":")[0]), (True, "Комп мовчить"))
+        self.assertEqual(post()["ask"], first["ask"])  # подвійне натискання не плодить запитів
+        db = board.connect(self.home / "board.db")
+        self.addCleanup(db.close)
+        board.entry.alive(db, "pc", False)
+        self.assertEqual(post()["said"], "Оновлюю з компа й Лондона…")
+        self.assertEqual([a["kind"] for a in board.entry.asks(db, 0)], ["оновити"])
+        self.assertTrue(board.entry.take(db, first["ask"], "pc"))
+        board.entry.refreshed(db, first["ask"], "нових 2")
+        got = data()
+        self.assertEqual((got["collector"], got["refreshed"]["id"], got["refreshed"]["text"]), (True, first["ask"], "нових 2"))
+        self.assertGreater(post()["ask"], first["ask"])
+
     def test_task_from_the_page_field(self):
         post = lambda project, own: json.loads(self.ask("POST", data={"id": project, "a": "task", "own": own})[1])
         db = board.connect(self.home / "board.db")
@@ -253,6 +271,7 @@ class Door(unittest.TestCase):
         card = next(c for c in got["page"]["board"]["cards"] if c["id"] == "2")
         self.assertEqual((card["status"], card["part"], card["title"][-1]), ("open", "задача", "…"))
         self.assertIn("і другий рядок", card["text"])
+        self.assertEqual([(a["kind"], a["text"]) for a in board.entry.asks(db, 0)], [("задача", "порожній")])
         self.assertEqual([b["say"] for b in got["page"]["buttons"]["2"]], ["готово", "відмова"])
         # сесії проєкту вона видна зі своїм ключем, власнику окремо від того, що чекає на нього
         self.assertEqual(board.unclosed(db, "порожній"),

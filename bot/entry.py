@@ -1,7 +1,9 @@
 """Вхід із телефона: кнопка в чаті й «+ текст».
 
 Бот лише зберігає запити й показує, хто живий. Забирає їх і щось запускає інша програма командами board.py:
-asks, alive, take, said. Вмикається ключем "entry" (напис на кнопці) в config.json; без нього нічого з цього нема.
+asks, alive, take, said, refreshed. Кнопка входу вмикається ключем "entry" (напис на ній) в config.json.
+Запити зі сторінки: "задача" (текст: проєкт, щоб збиралка одразу віддала її сесіям) і "оновити" (зібрати все зараз;
+виконує збиралка на ПК, а коли ПК мовчить, на сервері, і звітує командою refreshed).
 """
 
 from __future__ import annotations
@@ -14,6 +16,7 @@ import time
 FRESH = 90  # с: стільки віримо останній мітці
 AGAIN = 300  # с: стільки незабраний запит на запуск не дублюється
 HOSTS = {"pc": "комп", "london": "Лондон"}
+REFRESH = "оновити"
 
 
 def _now() -> dt.datetime:
@@ -77,6 +80,28 @@ def press(db: sqlite3.Connection, label: str, now: dt.datetime) -> str:
         else:
             out.append(f"{name}: ще не озивався")
     return "\n".join(out)
+
+
+def refresh(db: sqlite3.Connection, now: dt.datetime | None = None) -> tuple[int, str]:
+    """Кнопка «Оновити» на сторінці: номер запиту (незабраний свіжий не дублюється) і що сказати."""
+    now = now or _now()
+    row = db.execute("SELECT id, at FROM asks WHERE kind=? AND taken IS NULL ORDER BY id DESC LIMIT 1", (REFRESH,)).fetchone()
+    n = row["id"] if row and _age(row["at"], now) < AGAIN else ask(db, REFRESH, "", now)
+    pc = hosts(db).get("pc")
+    on = pc and _age(pc["at"], now) <= FRESH
+    return n, "Оновлюю з компа й Лондона…" if on else "Комп мовчить: беру лише з Лондона, до хвилини…"
+
+
+def refreshed(db: sqlite3.Connection, n: int, text: str, now: dt.datetime | None = None) -> None:
+    """Збиралка відзвітувала про запит n."""
+    report = {"id": n, "at": (now or _now()).isoformat(timespec="seconds"), "text": text}
+    with db:
+        db.execute("INSERT OR REPLACE INTO kv VALUES('refreshed', ?)", (json.dumps(report, ensure_ascii=False),))
+
+
+def last_refresh(db: sqlite3.Connection) -> dict | None:
+    row = db.execute("SELECT v FROM kv WHERE k='refreshed'").fetchone()
+    return json.loads(row["v"]) if row else None
 
 
 def help_text(label: str) -> str:

@@ -45,11 +45,15 @@ def task(db, project: str, text: str) -> str:
         return "❓ Нема такого проєкту: вибери зі списку."
     if not text:
         return "❓ Напиши саму задачу."
-    return f"✅ Записав: №{board.add_task(db, project, text)} у «{project}»."
+    n = board.add_task(db, project, text)
+    entry.ask(db, board.TASK, project)  # збиралка чекає на запити, тож дізнається про задачу одразу
+    return f"✅ Записав: №{n} у «{project}»."
 
 
 def shown(db) -> dict:
-    return {**adapter.page(db, dt.date.today()), "projects": board.projects(db)}
+    # "collector": збиралка хоч раз озивалась, тож є кому виконати «Оновити»
+    return {**adapter.page(db, dt.date.today()), "projects": board.projects(db),
+            "collector": bool(entry.hosts(db)), "refreshed": entry.last_refresh(db)}
 
 
 def label(home: Path) -> str:
@@ -114,9 +118,12 @@ def handler(home: Path):
                 return self.send_error(403)
             data = dict(urllib.parse.parse_qsl(body.decode("utf-8", "replace")))
             db = board.connect(home / "board.db")
+            more = {}
             try:
                 name = label(home)
-                if data.get("a") == "entry":  # та сама кнопка, що й у боті
+                if data.get("a") == "refresh":
+                    more["ask"], said = entry.refresh(db)
+                elif data.get("a") == "entry":  # та сама кнопка, що й у боті
                     said = entry.press(db, name, dt.datetime.now(dt.timezone.utc)) if name else ""
                 elif data.get("a") == "task":
                     said = task(db, data.get("id", ""), data.get("own", ""))
@@ -125,7 +132,7 @@ def handler(home: Path):
                 page = shown(db)
             finally:
                 db.close()
-            self.give_json({"said": said, "ok": bool(said) and not said.startswith("❓"), "page": {**page, "entry": name, "version": version()}})
+            self.give_json({"said": said, "ok": bool(said) and not said.startswith("❓"), "page": {**page, "entry": name, "version": version()}, **more})
 
         def log_message(self, *args):
             pass

@@ -12,7 +12,9 @@
 border-radius:12px;background:#22272c;color:#fff;font-size:16px;line-height:1.35;white-space:pre-line;box-shadow:0 4px 18px rgba(20,23,26,.35)}
 #said span{flex:1;min-width:0;max-height:30vh;overflow:auto}
 #said button{flex:none;padding:8px 12px;border-radius:9px;background:#fff;color:#14171a;font-weight:600}
-#tools{gap:8px}
+#tools{gap:8px;flex-wrap:wrap}
+#tools button{white-space:nowrap;padding:0 14px}
+@media (max-width:600px){#tools .word{display:none}}  /* на телефоні лишається сам значок */
 #task{width:min(620px,calc(100vw - 20px));max-height:calc(100dvh - 20px);box-sizing:border-box;margin:auto;padding:16px;border:0;border-radius:16px;box-shadow:0 8px 40px rgba(20,23,26,.35);color:#14171a;background:#fff}
 #task::backdrop{background:rgba(20,23,26,.35)}
 #task header{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;font-size:20px;font-weight:700}
@@ -40,7 +42,7 @@ border-radius:12px;background:#22272c;color:#fff;font-size:16px;line-height:1.35
 <script>
 "use strict";
 const said = document.getElementById("said"), undo = said.querySelector("button");
-let page = null, last = "", timer = 0;
+let page = null, last = "", timer = 0, ticket = 0;  // ticket: номер запиту «Оновити»
 
 function note(text, card) {  // card: яку картку можна тут же повернути
   said.hidden = false;
@@ -112,12 +114,39 @@ function show(next) {
   const more = document.createElement("button");
   more.type = "button"; more.textContent = "+ задача";
   more.onclick = () => askTask();
+  if (page.collector) document.getElementById("tools").prepend(refreshButton());
   document.getElementById("tools").prepend(more);
   if (page.entry) {  // кнопка входу поруч із «Уся дошка»
     const b = document.createElement("button");
     b.type = "button"; b.textContent = page.entry;
     b.onclick = async () => { b.disabled = true; const failed = await send("", "entry"); if (failed) note(failed); b.disabled = false; };
     document.getElementById("tools").prepend(b);
+  }
+}
+// «Оновити»: збиралка (на компі, а як він мовчить, на сервері) забирає запит і звітує; чекаємо на звіт
+function refreshButton() {
+  const b = document.createElement("button"), word = document.createElement("span");
+  b.type = "button"; b.title = "Оновити дошку: зібрати все зараз";
+  word.className = "word"; word.textContent = " Оновити";
+  b.append("↻", word);
+  b.onclick = async () => {
+    b.disabled = true; word.textContent = " Оновлюю…";
+    const failed = await send("", "refresh");
+    const report = failed ? null : await reportFor(ticket);
+    note(failed || report || "Звіту ще нема. Дошка однаково оновиться сама за пів години.");
+    b.disabled = false; word.textContent = " Оновити";
+  };
+  return b;
+}
+async function reportFor(n) {
+  for (const until = Date.now() + 180000; Date.now() < until;) {
+    await new Promise(done => setTimeout(done, 3000));
+    let next;
+    try { next = await (await fetch("board.json")).json(); } catch { continue; }
+    if (next.refreshed && next.refreshed.id >= n) {
+      if (!(Board.busy() || dialog.open)) show(next);
+      return next.refreshed.text;
+    }
   }
 }
 // відповідь це той самий рядок, що й у боті; повертає текст помилки або нічого
@@ -128,6 +157,7 @@ async function send(id, say, own = "") {
   if (!answer.ok) return "Сервер не прийняв відповідь: " + answer.status;
   const got = await answer.json();
   if (!got.ok) return got.said;
+  if (got.ask) ticket = got.ask;
   show(got.page);
   note(got.said, say === "назад" || say === "task" ? null : id);  // id порожній: кнопка входу, скасовувати нема чого
 }
