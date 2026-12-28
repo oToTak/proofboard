@@ -1,0 +1,427 @@
+"""Картки дій і відповіді на них через Telegram. Лише стандартна бібліотека.
+
+    python3 board.py run               # бот (long polling)
+    python3 board.py add < cards.jsonl # додати чи оновити картки (по JSON на рядок)
+    python3 board.py answers --after N # події відповідей після номера N, по JSON на рядок
+    python3 board.py list [проєкт]
+
+Тека даних: BOARD_HOME (типово ~/.board): board.db і config.json {"token": "...", "owner": <id чату власника>}.
+
+Картка: {"project", "key", "kind": "дія"|"питання", "text", "at": ISO-час, і за потреби "time", "after": [ключі],
+"next", "how", "options": [...], "from": "04.01" (не раніше), "due": "31.01" (строк), "removed": true}.
+Пара (project, key) одна: новіша картка оновлює стару.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import re
+import sqlite3
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+HELP = """Як відповідати (рядок на картку, можна кілька в одному повідомленні)
+
+12 готово  — зроблено (далі можна примітку)
+7 1  — перший варіант
+7 так  /  7 ні
+7 свій: …  — своя відповідь
+12 відмова: …  — не робитиму
+12 пізніше 05.01  — відкласти (або «пізніше завтра»)
+12 незрозуміло: …  — повернути з питанням
+12 назад  — скасувати відповідь
+
+дошка  — що чекає на тебе
+дошка назва  — лише один проєкт
+12  — картка повністю
+допомога  — ця памʼятка"""
+
+CONTENT = ("kind", "text", "time", "after", "next", "how", "options", "since", "due")
+NUMBERS = {"один": 1, "перший": 1, "два": 2, "другий": 2, "три": 3, "третій": 3, "чотири": 4, "четвертий": 4,
+           "пʼять": 5, "пятий": 5}
+LINE = re.compile(r"^\s*(?:№\s*)?(\d+)\s*(?:[.:)—-]\s*)?(.*)$", re.S)
+LIMIT = 4000
+
+
+def connect(path: str | Path) -> sqlite3.Connection:
+    db = sqlite3.connect(path, timeout=30)
+    db.row_factory = sqlite3.Row
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS cards(
+            id INTEGER PRIMARY KEY, project TEXT NOT NULL, key TEXT NOT NULL, kind TEXT, text TEXT, time TEXT,
+            after TEXT, next TEXT, how TEXT, options TEXT, since TEXT, due TEXT, at TEXT,
+            state TEXT NOT NULL DEFAULT 'open', answer TEXT NOT NULL DEFAULT '', until TEXT NOT NULL DEFAULT '',
+            UNIQUE(project, key));
+        CREATE TABLE IF NOT EXISTS events(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, card INTEGER, at TEXT, state TEXT, answer TEXT, until TEXT,
+            prev_state TEXT, prev_answer TEXT, prev_until TEXT, undone INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
+    """)
+    return db
+
+
+def now() -> str:
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+
+
+# ---------- картки ----------
+
+def clean(value) -> str:
+    return " ".join(str(value or "").split())
+
+
+def card_date(value, at: str) -> str:
+    """Дата з картки відносно дня, коли її написано; незрозуміле лишається як є."""
+    value = clean(value)
+    if not value:
+        return ""
+    try:
+        written = dt.date.fromisoformat(at[:10])
+        return parse_date(value, written - dt.timedelta(days=1))
+    except (Unclear, ValueError):
+        return value
+
+
+def upsert(db: sqlite3.Connection, card: dict) -> str:
+    """'нова', 'оновлена', 'знята' або '' (нічого не змінилось)."""
+    project, key, at = clean(card.get("project")), clean(card.get("key")).casefold(), clean(card.get("at")) or now()
+    if not project or not key:
+        return ""
+    old = db.execute("SELECT * FROM cards WHERE project=? AND key=?", (project, key)).fetchone()
+    if old and at <= old["at"]:
+        return ""
+    if card.get("removed"):
+        if not old or old["state"] == "removed":
+            return ""
+        db.execute("UPDATE cards SET state='removed', at=? WHERE id=?", (at, old["id"]))
+        return "знята"
+    new = {"kind": clean(card.get("kind")) or "дія", "text": clean(card.get("text"))[:600],
+           "time": clean(card.get("time")), "next": clean(card.get("next"))[:200], "how": clean(card.get("how"))[:300],
+           "after": json.dumps([clean(x).casefold() for x in card.get("after") or []], ensure_ascii=False),
+           "options": json.dumps([clean(x) for x in card.get("options") or []], ensure_ascii=False),
+           "since": card_date(card.get("from"), at), "due": card_date(card.get("due"), at)}
+    if not new["text"]:
+        return ""
+    if not old:
+        db.execute(f"INSERT INTO cards(project, key, at, {', '.join(CONTENT)}) VALUES({','.join('?' * (len(CONTENT) + 3))})",
+                   (project, key, at, *(new[c] for c in CONTENT)))
+        return "нова"
+    changed = any(new[c] != old[c] for c in CONTENT) or old["state"] == "removed"
+    db.execute(f"UPDATE cards SET at=?, {', '.join(c + '=?' for c in CONTENT)} WHERE id=?",
+               (at, *(new[c] for c in CONTENT), old["id"]))
+    if not changed:
+        return ""
+    if old["state"] != "open":  # питання поставлено по-новому: чекає знову
+        db.execute("UPDATE cards SET state='open', answer='', until='' WHERE id=?", (old["id"],))
+    return "оновлена"
+
+
+def day(iso: str) -> str:
+    return f"{iso[8:10]}.{iso[5:7]}" if re.fullmatch(r"\d{4}-\d\d-\d\d", iso) else iso
+
+
+def is_open(card: sqlite3.Row, today: dt.date) -> bool:
+    if card["since"] and card["since"][:1].isdigit() and card["since"] > today.isoformat():
+        return False
+    return card["state"] == "open" or (card["state"] == "later" and card["until"] <= today.isoformat())
+
+
+def previous(db: sqlite3.Connection, card: sqlite3.Row) -> list[sqlite3.Row]:
+    rows = (db.execute("SELECT * FROM cards WHERE project=? AND key=?", (card["project"], key)).fetchone()
+            for key in json.loads(card["after"] or "[]"))
+    return [r for r in rows if r and r["id"] != card["id"]]
+
+
+def blockers(db: sqlite3.Connection, card: sqlite3.Row) -> list[sqlite3.Row]:
+    """Попередні картки того самого проєкту, на які ще нема відповіді. Відмова не тримає наступну."""
+    return [r for r in previous(db, card) if r["state"] not in ("done", "refused", "removed")]
+
+
+def line(db: sqlite3.Connection, card: sqlite3.Row) -> str:
+    refused = [str(r["id"]) for r in previous(db, card) if r["state"] == "refused"]
+    return short(card) + (f"  (№{', '.join(refused)} відмова: чи ще треба?)" if refused else "")
+
+
+def split_open(db: sqlite3.Connection, today: dt.date, project: str = "") -> tuple[list, list]:
+    ready, blocked = [], []
+    for card in db.execute("SELECT * FROM cards ORDER BY project, id"):
+        if is_open(card, today) and (not project or project.casefold() in card["project"].casefold()):
+            waits = blockers(db, card)
+            (blocked if waits else ready).append((card, waits) if waits else card)
+    return ready, blocked
+
+
+def short(card: sqlite3.Row) -> str:
+    mark = "❓" if card["kind"] == "питання" else "▫️"
+    text = card["text"]
+    options = json.loads(card["options"] or "[]")
+    if options:
+        text += "  " + "  ".join(f"{i}) {o}" for i, o in enumerate(options, 1))
+    text += f" · {card['time']}" if card["time"] else ""
+    return f"{card['id']} {mark} {text}" + (f" · до {day(card['due'])}" if card["due"] else "")
+
+
+def listing(db: sqlite3.Connection, today: dt.date, project: str = "") -> str:
+    ready, blocked = split_open(db, today, project)
+    dated = [c for c in db.execute("SELECT * FROM cards WHERE state='open' AND since > ? ORDER BY since, id",
+                                   (today.isoformat(),))
+             if c["since"][:1].isdigit() and project.casefold() in c["project"].casefold()]
+    if not ready and not blocked and not dated:
+        return "Нічого не чекає." if not project else f"По «{project}» нічого не чекає."
+    out, last = [f"Чекає на тебе: {len(ready)}"], None
+    for card in ready:
+        if card["project"] != last:
+            last = card["project"]
+            out.append(f"\n{last}")
+        out.append(line(db, card))
+    if blocked:
+        out.append(f"\nСпершу інше ({len(blocked)}):")
+        out += [f"{c['id']} ⛔ після {', '.join(str(w['id']) for w in waits)}: {c['text']}" for c, waits in blocked]
+    if dated:
+        out.append("\nЗгодом:")
+        out += [f"з {day(c['since'])}: {short(c)}" for c in dated]
+    return "\n".join(out)
+
+
+def details(db: sqlite3.Connection, n: int) -> str:
+    card = db.execute("SELECT * FROM cards WHERE id=?", (n,)).fetchone()
+    if not card:
+        return f"№{n} нема."
+    out = [f"{card['project']} · {card['kind']}", line(db, card)]
+    if card["since"]:
+        out.append("Не раніше: " + day(card["since"]))
+    if waits := blockers(db, card):
+        out.append("Спершу: " + "; ".join(f"{w['id']} {w['text']}" for w in waits))
+    if card["next"]:
+        out.append("Далі: " + card["next"])
+    if card["how"]:
+        out.append("Як: " + card["how"])
+    if card["state"] != "open":
+        out.append(f"Стан: {card['answer'] or card['state']}" + (f" (до {card['until']})" if card["until"] else ""))
+    return "\n".join(out)
+
+
+# ---------- відповіді ----------
+
+class Unclear(ValueError):
+    pass
+
+
+def parse_date(text: str, today: dt.date) -> str:
+    word = text.casefold().strip(" .")
+    if word == "завтра":
+        return (today + dt.timedelta(days=1)).isoformat()
+    try:
+        if re.fullmatch(r"\d{4}-\d\d-\d\d", word):
+            day = dt.date.fromisoformat(word)
+        else:
+            m = re.fullmatch(r"(\d{1,2})[./](\d{1,2})", word)
+            if not m:
+                raise ValueError
+            day = dt.date(today.year, int(m[2]), int(m[1]))
+            if day <= today:
+                day = day.replace(year=today.year + 1)
+    except ValueError:
+        raise Unclear("напиши дату: «пізніше 05.01» або «пізніше завтра»") from None
+    return day.isoformat()
+
+
+def parse_answer(card: sqlite3.Row, rest: str, today: dt.date) -> tuple[str, str, str]:
+    """(стан, відповідь, дата). Unclear, коли рядок не за форматом."""
+    words = rest.strip().split(maxsplit=1)
+    if not words:
+        raise Unclear("після номера напиши відповідь")
+    head = words[0].casefold().strip(".,:;!?").replace("'", "ʼ").replace("’", "ʼ")
+    tail = words[1].lstrip(" :—-").strip() if len(words) > 1 else ""
+    options = json.loads(card["options"] or "[]")
+    note = f": {tail}" if tail else ""
+    if head == "готово":
+        return "done", "готово" + note, ""
+    if head == "свій":
+        if not tail:
+            raise Unclear("після «свій:» напиши відповідь")
+        return "done", "свій: " + tail, ""
+    if head == "відмова":
+        return "refused", "відмова" + note, ""
+    if head == "незрозуміло":
+        return "unclear", "незрозуміло" + note, ""
+    if head == "пізніше":
+        until = parse_date(tail, today)
+        return "later", "пізніше", until
+    number = int(head) if head.isdigit() else NUMBERS.get(head)
+    if head in ("так", "ні") and options:
+        number = next((i for i, o in enumerate(options, 1) if o.casefold().split()[:1] == [head]), None)
+        if number is None:
+            raise Unclear(f"вибери номер варіанта, 1–{len(options)}, або «свій: …»")
+    if number is not None:
+        if not 1 <= number <= len(options):
+            raise Unclear(f"варіанти: 1–{len(options)}" if options else "тут нема варіантів")
+        return "done", f"{number}: {options[number - 1]}" + note, ""
+    if head in ("так", "ні"):
+        if card["kind"] != "питання":
+            raise Unclear(f"це дія: пиши «{card['id']} готово» або «{card['id']} відмова: …»")
+        return "done", head + note, ""
+    raise Unclear(f"не розумію «{words[0]}», див. «допомога»")
+
+
+def change(db: sqlite3.Connection, card: sqlite3.Row, state: str, answer: str, until: str, undone: int = 0) -> None:
+    db.execute("INSERT INTO events(card, at, state, answer, until, prev_state, prev_answer, prev_until, undone)"
+               " VALUES(?,?,?,?,?,?,?,?,?)",
+               (card["id"], now(), state, answer, until, card["state"], card["answer"], card["until"], undone))
+    db.execute("UPDATE cards SET state=?, answer=?, until=? WHERE id=?", (state, answer, until, card["id"]))
+
+
+def answer_line(db: sqlite3.Connection, n: int, rest: str, today: dt.date) -> str:
+    card = db.execute("SELECT * FROM cards WHERE id=?", (n,)).fetchone()
+    if not card:
+        return f"❓ №{n} нема."
+    if rest.strip().casefold().strip(".!") == "назад":
+        last = db.execute("SELECT * FROM events WHERE card=? AND undone=0 ORDER BY id DESC LIMIT 1", (n,)).fetchone()
+        if not last:
+            return f"❓ №{n}: нема що скасовувати."
+        db.execute("UPDATE events SET undone=1 WHERE id=?", (last["id"],))
+        change(db, card, last["prev_state"], last["prev_answer"], last["prev_until"], undone=1)
+        return f"↩️ №{n}: скасовано."
+    try:
+        state, answer, until = parse_answer(card, rest, today)
+    except Unclear as e:
+        return f"❓ №{n}: {e}"
+    before = {c["id"] for c, _ in split_open(db, today)[1]}
+    change(db, card, state, answer, until)
+    opened = [c for c in split_open(db, today)[0] if c["id"] in before]
+    out = f"✅ №{n}: {answer}" + (f" (до {until})" if until else "")
+    return out + "".join(f"\n   відкрилась {line(db, c)}" for c in opened)
+
+
+def reply(db: sqlite3.Connection, text: str, today: dt.date | None = None) -> str:
+    """Відповідь бота на одне повідомлення власника."""
+    today = today or dt.date.today()
+    text = text.strip()
+    command = text.casefold().strip(" .!?")
+    if command in ("/start", "/help", "допомога"):
+        return HELP
+    if m := re.fullmatch(r"(?:/board|дошка)(?:\s+(.+))?", command):
+        return listing(db, today, m[1] or "")
+    if m := re.fullmatch(r"(?:картка\s+)?(?:№\s*)?(\d+)", command):
+        return details(db, int(m[1]))
+    lines: list[list] = []
+    for line in filter(str.strip, text.splitlines()):
+        if m := LINE.match(line):
+            lines.append([int(m[1]), m[2]])
+        elif lines:
+            lines[-1][1] += " " + line.strip()  # продовження попередньої відповіді
+        else:
+            return "❓ Не розумію. Відповідь починається з номера картки; «допомога» покаже формат."
+    with db:
+        return "\n".join(answer_line(db, n, rest, today) for n, rest in lines) or HELP
+
+
+def answers(db: sqlite3.Connection, after: int) -> list[dict]:
+    rows = db.execute("SELECT e.id AS event, e.at, e.state, e.answer, e.until, c.id AS card, c.project, c.key, c.text"
+                      " FROM events e JOIN cards c ON c.id = e.card WHERE e.id > ? ORDER BY e.id", (after,))
+    return [dict(r) for r in rows]
+
+
+# ---------- Telegram ----------
+
+def pieces(text: str) -> list[str]:
+    """Ділить по рядках під межу повідомлення Telegram."""
+    out, part = [], ""
+    for line in text.split("\n"):
+        line = line[:LIMIT]
+        if part and len(part) + len(line) + 1 > LIMIT:
+            out.append(part)
+            part = line
+        else:
+            part = f"{part}\n{line}" if part else line
+    return out + [part]
+
+
+def api(token: str, method: str, **params):
+    data = urllib.parse.urlencode(params).encode()
+    try:
+        with urllib.request.urlopen(f"https://api.telegram.org/bot{token}/{method}", data, timeout=70) as r:
+            return json.load(r)["result"]
+    except urllib.error.HTTPError as e:  # у тексті помилки не має бути адреси з токеном
+        raise OSError(f"{method}: HTTP {e.code}") from None
+
+
+def handle(db: sqlite3.Connection, token: str, owner: int, update: dict) -> None:
+    message = update.get("message") or {}
+    if message.get("chat", {}).get("id") != owner or message.get("from", {}).get("id") != owner:
+        if message:
+            print("повідомлення не від власника, пропущено", file=sys.stderr, flush=True)
+        return  # чужим бот не відповідає
+    text = message.get("text")
+    out = reply(db, text) if text else "Читаю лише текст."
+    sent = [api(token, "sendMessage", chat_id=owner, text=part) for part in pieces(out)]
+    command = (text or "").strip().casefold()
+    if command in ("/start", "допомога", "/help"):
+        api(token, "pinChatMessage", chat_id=owner, message_id=sent[0]["message_id"], disable_notification="true")
+    if command == "/start":
+        for part in pieces(listing(db, dt.date.today())):
+            api(token, "sendMessage", chat_id=owner, text=part)
+
+
+def run(db: sqlite3.Connection, config: dict) -> None:
+    token, owner = config["token"], int(config["owner"])
+    commands = [{"command": "board", "description": "Що чекає на мене"},
+                {"command": "help", "description": "Як відповідати"}]
+    try:
+        api(token, "setMyCommands", commands=json.dumps(commands, ensure_ascii=False))
+    except OSError as e:
+        print(e, file=sys.stderr, flush=True)
+    while True:
+        row = db.execute("SELECT v FROM kv WHERE k='offset'").fetchone()
+        try:
+            updates = api(token, "getUpdates", offset=row["v"] if row else 0, timeout=50)
+        except (OSError, ValueError) as e:
+            print(f"getUpdates: {type(e).__name__}", file=sys.stderr, flush=True)
+            time.sleep(10)
+            continue
+        for update in updates:
+            try:
+                handle(db, token, owner, update)
+            except Exception as e:  # одне зле повідомлення не спиняє бота
+                print(f"повідомлення: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+            with db:
+                db.execute("INSERT OR REPLACE INTO kv VALUES('offset', ?)", (str(update["update_id"] + 1),))
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("command", choices=("run", "add", "answers", "list"))
+    ap.add_argument("project", nargs="?", default="")
+    ap.add_argument("--after", type=int, default=0)
+    a = ap.parse_args(argv)
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="replace")
+    home = Path(os.environ.get("BOARD_HOME") or Path.home() / ".board")
+    home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    db = connect(home / "board.db")
+    if a.command == "run":
+        run(db, json.loads((home / "config.json").read_text(encoding="utf-8")))
+    elif a.command == "add":
+        done: dict[str, int] = {}
+        with db:
+            for line in filter(str.strip, sys.stdin):
+                if what := upsert(db, json.loads(line)):
+                    done[what] = done.get(what, 0) + 1
+        print(json.dumps(done, ensure_ascii=False))
+    elif a.command == "answers":
+        for row in answers(db, a.after):
+            print(json.dumps(row, ensure_ascii=False))
+    else:
+        print(listing(db, dt.date.today(), a.project))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
