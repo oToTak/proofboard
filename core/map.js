@@ -161,7 +161,7 @@ function courseArea(d, data, x, y) {
 // смуги доби (dir.strip.rows): по рядку на день, заштриховані проміжки (off, у годинах 0–24) і позначка «зараз»
 const STRIP_ROW = 104;
 function stripArea(d, x, y) {
-  const w = 4 * SX - GX + 2 * PAD, h = TITLE + d.strip.rows.length * STRIP_ROW + 6;
+  const w = 3 * SX - GX + 2 * PAD, h = TITLE + d.strip.rows.length * STRIP_ROW + 6;
   return {dir: d, box: {key: d.key, x, y, w, h, ox: x + PAD, oy: y + TITLE, spine: x + PAD / 2}, cells: new Map(), pos: new Map(), rect: {x, y, w, h}, arch: null,
     label: {x: x + PAD, y, w: w - PAD - 12, h: TITLE - 18}, list: {x: x + PAD, y: y + h - 6, w: w - PAD, h: 0},
     strip: {x: x + PAD, y: y + TITLE, w: w - 2 * PAD, rows: d.strip.rows}};

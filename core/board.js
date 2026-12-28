@@ -913,7 +913,8 @@ function wholeView() {
 // напрямок з його архівом. Не влазить (телефон): та його частина, куди натиснули
 function dirView(key, at) {
   const a = regions().find(q => q.key === key), f = frame(), b = around(a.rects);
-  const k = Math.max(CLOSE, Math.min(f.w / b.w, f.h / b.h, 1.25));
+  // смугу доби читають цілою: вона вміщається по ширині й на телефоні, без нижньої межі CLOSE
+  const fit = Math.min(f.w / b.w, f.h / b.h, 1.25), k = current.areas.some(q => q.dir.key === key && q.strip) ? fit : Math.max(CLOSE, fit);
   const mid = p => [p.x + (p.w || W) / 2, p.y + (p.h || H) / 2], far = p => Math.hypot(mid(p)[0] - at.x, mid(p)[1] - at.y);
   const things = a.things().sort((p, q) => far(p) - far(q));
   const [cx, cy] = things.length ? mid(things[0]) : [at.x, at.y];
