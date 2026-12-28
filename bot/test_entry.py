@@ -88,9 +88,13 @@ class Entry(unittest.TestCase):
             board.handle(self.db, "t", 7, update)
             self.assertEqual(self.asked(), [])
             self.assertNotIn("кнопка", sent[-1]["reply_markup"])
+            self.assertTrue(json.loads(sent[-1]["reply_markup"])["remove_keyboard"])
             board.handle(self.db, "t", 7, update, label="кнопка")
             self.assertEqual(len(self.asked()), 1)
-            self.assertIn("кнопка", json.loads(sent[-1]["reply_markup"])["keyboard"][-1][0]["text"])
+            self.assertEqual(json.loads(sent[-1]["reply_markup"])["keyboard"], [[{"text": "кнопка"}]])
+            board.handle(self.db, "t", 7, update, "https://board.example/", "кнопка")
+            self.assertEqual(json.loads(sent[-1]["reply_markup"])["keyboard"],
+                             [[{"text": "Дошка", "web_app": {"url": "https://board.example/"}}, {"text": "кнопка"}]])
 
 
 class Study(unittest.TestCase):

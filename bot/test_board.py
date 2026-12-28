@@ -26,7 +26,7 @@ class Board(unittest.TestCase):
         return self.db.execute("SELECT state, answer, until FROM cards WHERE id=?", (n,)).fetchone()
 
     def test_blocked_card_opens_after_answer(self):
-        self.assertIn("після 1", self.say("дошка"))
+        self.assertIn("після 1", board.listing(self.db, TODAY))
         out = self.say("1 1")
         self.assertIn("✅ №1: 1: Python", out)
         self.assertIn("відкрилась 2", out)
@@ -45,8 +45,10 @@ class Board(unittest.TestCase):
     def test_later_returns_on_date(self):
         self.say("1 пізніше 12.05")
         self.assertEqual(self.state(1)["until"], "2030-05-12")
-        self.assertNotIn("картка cv", self.say("дошка"))
+        self.assertNotIn("картка cv", board.listing(self.db, TODAY))
         self.assertIn("картка cv", board.listing(self.db, dt.date(2030, 5, 12)))
+        for text in ("дошка", "/start", "допомога", "привіт"):
+            self.assertEqual(self.say(text), board.HINT)
 
     def test_undo(self):
         self.say("2 готово")
@@ -79,12 +81,12 @@ class Board(unittest.TestCase):
     def test_older_line_is_ignored_and_removed_hides(self):
         self.assertEqual(board.upsert(self.db, card("cv", text="старе", at="2030-04-01T00:00:00")), "")
         self.assertEqual(board.upsert(self.db, card("cv", removed=True, at="2030-05-02T00:00:00")), "знята")
-        self.assertNotIn("картка cv", self.say("дошка"))
-        self.assertNotIn("⛔", self.say("дошка"))
+        self.assertNotIn("картка cv", board.listing(self.db, TODAY))
+        self.assertNotIn("⛔", board.listing(self.db, TODAY))
 
     def test_dated_card_waits_and_shows_due(self):
         board.upsert(self.db, card("voice", **{"from": "12.05", "due": "31.05"}))
-        out = self.say("дошка")
+        out = board.listing(self.db, TODAY)
         self.assertIn("Згодом:\nз 12.05: 3", out)
         self.assertIn("до 31.05", board.listing(self.db, dt.date(2030, 5, 12)).split("Спершу")[0])
 
@@ -102,7 +104,7 @@ class Board(unittest.TestCase):
         self.add("rent", project="Сад Мрій")                         # 3
         self.add("dig", after=["cv", "сад МРІЙ/Rent"])               # 4: обидві форми, регістр не важить
         self.assertEqual(self.waits(4), [1, 3])
-        self.assertIn("4 ⛔ після 1, 3: картка dig", self.say("дошка"))
+        self.assertIn("4 ⛔ після 1, 3: картка dig", board.listing(self.db, TODAY))
         self.assertIn("Спершу: 1 картка cv; 3 картка rent", self.say("4"))
         self.assertNotIn("відкрилась 4", self.say("1 1"))
         self.assertIn("відкрилась 4", self.say("3 готово"))

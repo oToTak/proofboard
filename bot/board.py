@@ -16,7 +16,10 @@
     python3 board.py refreshed --id K < текст           # звіт на кнопку «Оновити»: видно на сторінці, не в чаті
 
 Тека даних: BOARD_HOME (типово ~/.board): board.db і config.json {"token": "...", "owner": <id чату власника>},
-за бажанням "port" (увімкнути сторінку web.py), "url" (її адреса для кнопки в чаті) і "entry" (напис кнопки входу).
+за бажанням "port" (увімкнути сторінку web.py), "url" (її адреса https: кнопка «Дошка» в чаті) і "entry" (напис кнопки
+входу).
+
+Сам бот не пише першим: відповідає власнику та передає те, що прийшло командою said.
 
 Картка: {"project", "key", "kind": "дія"|"питання", "text", "at": ISO-час, і за потреби "time", "after": [ключі],
 "next", "how" (може в кілька рядків), "where" (посилання, шлях чи програма), "options": [...], "from": "04.01" (не раніше), "due": "31.01" (строк), "done": "примітка",
@@ -49,22 +52,7 @@ from pathlib import Path
 
 import entry
 
-HELP = """Як відповідати (рядок на картку, можна кілька в одному повідомленні)
-
-12 готово  — зроблено (далі можна примітку)
-7 1  — перший варіант
-7 так  /  7 ні
-7 свій: …  — своя відповідь
-12 відмова: …  — не робитиму
-12 пізніше 05.01  — відкласти (або «пізніше завтра»)
-12 незрозуміло: …  — повернути з питанням
-12 назад  — скасувати відповідь
-
-дошка  — що чекає на тебе
-дошка назва  — лише один проєкт
-12  — картка повністю
-допомога  — ця памʼятка"""
-
+HINT = "Усе на дошці: кнопка «Дошка» внизу."
 CONTENT = ("kind", "text", "time", "after", "next", "how", "place", "options", "since", "due")  # place: поле "where" картки
 NUMBERS = {"один": 1, "перший": 1, "два": 2, "другий": 2, "три": 3, "третій": 3, "чотири": 4, "четвертий": 4,
            "пʼять": 5, "пятий": 5}
@@ -376,7 +364,7 @@ def parse_answer(card: sqlite3.Row, rest: str, today: dt.date) -> tuple[str, str
         if card["kind"] != "питання":
             raise Unclear(f"це дія: пиши «{card['id']} готово» або «{card['id']} відмова: …»")
         return "done", head + note, ""
-    raise Unclear(f"не розумію «{words[0]}», див. «допомога»")
+    raise Unclear(f"не розумію «{words[0]}»: готово, відмова, пізніше, незрозуміло, свій або номер варіанта")
 
 
 def change(db: sqlite3.Connection, card: sqlite3.Row, state: str, answer: str, until: str, undone: int = 0) -> None:
@@ -413,10 +401,8 @@ def reply(db: sqlite3.Connection, text: str, today: dt.date | None = None) -> st
     today = today or dt.date.today()
     text = text.strip()
     command = text.casefold().strip(" .!?")
-    if command in ("/start", "/help", "допомога"):
-        return HELP
-    if m := re.fullmatch(r"(?:/board|дошка)(?:\s+(.+))?", command):
-        return listing(db, today, m[1] or "")
+    if command.split(" ")[0] in ("/start", "/help", "/board", "дошка", "допомога"):
+        return HINT
     if m := re.fullmatch(r"(?:картка\s+)?(?:№\s*)?(\d+)", command):
         return details(db, int(m[1]))
     lines: list[list] = []
@@ -426,9 +412,9 @@ def reply(db: sqlite3.Connection, text: str, today: dt.date | None = None) -> st
         elif lines:
             lines[-1][1] += " " + line.strip()  # продовження попередньої відповіді
         else:
-            return "❓ Не розумію. Відповідь починається з номера картки; «допомога» покаже формат."
+            return HINT
     with db:
-        return "\n".join(answer_line(db, n, rest, today) for n, rest in lines) or HELP
+        return "\n".join(answer_line(db, n, rest, today) for n, rest in lines) or HINT
 
 
 def answers(db: sqlite3.Connection, after: int) -> list[dict]:
@@ -452,17 +438,18 @@ def pieces(text: str) -> list[str]:
     return out + [part]
 
 
-def keyboard(label: str = "") -> str:
-    rows = [[{"text": "Дошка"}, {"text": "Допомога"}]] + ([[{"text": label}]] if label else [])
-    return json.dumps({"keyboard": rows, "resize_keyboard": True, "is_persistent": True}, ensure_ascii=False)
+def keyboard(url: str = "", label: str = "") -> str:
+    """Кнопки під полем вводу: «Дошка» відкриває сторінку одним натиском (Telegram вимагає https) і вхід."""
+    row = [{"text": "Дошка", "web_app": {"url": url}}] if url.startswith("https://") else []
+    row += [{"text": label}] if label else []
+    markup = {"keyboard": [row], "resize_keyboard": True, "is_persistent": True} if row else {"remove_keyboard": True}
+    return json.dumps(markup, ensure_ascii=False)
 
 
 def say(token: str, chat: int, text: str, url: str = "", label: str = "") -> list:
-    """Повідомлення власнику з кнопками внизу; з url під останньою частиною кнопка на сторінку дошки."""
-    parts = pieces(text)
-    link = json.dumps({"inline_keyboard": [[{"text": "Відкрити дошку", "url": url}]]}, ensure_ascii=False)
-    return [api(token, "sendMessage", chat_id=chat, text=part,
-                reply_markup=link if url and i == len(parts) else keyboard(label)) for i, part in enumerate(parts, 1)]
+    """Повідомлення власнику з кнопками внизу."""
+    return [api(token, "sendMessage", chat_id=chat, text=part, reply_markup=keyboard(url, label))
+            for part in pieces(text)]
 
 
 def api(token: str, method: str, **params):
@@ -482,25 +469,16 @@ def handle(db: sqlite3.Connection, token: str, owner: int, update: dict, url: st
         return  # чужим бот не відповідає
     text = message.get("text")
     if label and text and (said := entry.message(db, label, text)):
-        say(token, owner, said, label=label)
+        say(token, owner, said, url, label)
         return
     out = reply(db, text) if text else "Читаю лише текст."
-    command = (text or "").strip().casefold()
-    if label and out == HELP:
-        out += entry.help_text(label)
-    sent = say(token, owner, out, url if command.startswith(("дошка", "/board")) else "", label)
-    if command in ("/start", "допомога", "/help"):
-        api(token, "pinChatMessage", chat_id=owner, message_id=sent[0]["message_id"], disable_notification="true")
-    if command == "/start":
-        say(token, owner, listing(db, dt.date.today()), url, label)
+    say(token, owner, out, url, label)
 
 
 def run(db: sqlite3.Connection, config: dict) -> None:
     token, owner = config["token"], int(config["owner"])
-    commands = [{"command": "board", "description": "Що чекає на мене"},
-                {"command": "help", "description": "Як відповідати"}]
     try:
-        api(token, "setMyCommands", commands=json.dumps(commands, ensure_ascii=False))
+        api(token, "deleteMyCommands")  # меню команд не потрібне: є кнопка «Дошка»
     except OSError as e:
         print(e, file=sys.stderr, flush=True)
     while True:
@@ -518,16 +496,6 @@ def run(db: sqlite3.Connection, config: dict) -> None:
                 print(f"повідомлення: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
             with db:
                 db.execute("INSERT OR REPLACE INTO kv VALUES('offset', ?)", (str(update["update_id"] + 1),))
-
-
-def report_closed(config: dict, cards: list) -> None:
-    """Власник бачить, що закрила сесія, і може повернути."""
-    text = "\n".join(f"✅ №{c['id']} закрила сесія {c['project']}: {c['text']}  (повернути: {c['id']} назад)"
-                     for c in cards)
-    try:
-        say(config["token"], int(config["owner"]), text, label=config.get("entry", ""))
-    except OSError as e:
-        print(e, file=sys.stderr)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -560,18 +528,12 @@ def main(argv: list[str] | None = None) -> int:
         run(db, config)
     elif a.command == "add":
         done: dict[str, int] = {}
-        closed = []
         with db:
             for row in filter(str.strip, sys.stdin):
                 card = json.loads(row)
                 if what := upsert(db, card):
                     done[what] = done.get(what, 0) + 1
-                    if what == "закрита":
-                        closed.append(db.execute("SELECT * FROM cards WHERE project=? AND key=?", (
-                            clean(card["project"]), clean(card["key"]).casefold())).fetchone())
         print(json.dumps(done, ensure_ascii=False))
-        if closed and (home / "config.json").exists():
-            report_closed(json.loads((home / "config.json").read_text(encoding="utf-8")), closed)
     elif a.command == "answers":
         for row in answers(db, a.after):
             print(json.dumps(row, ensure_ascii=False))
@@ -606,7 +568,7 @@ def main(argv: list[str] | None = None) -> int:
             print("нема тексту або такого запиту", file=sys.stderr)
             return 1
         config = json.loads((home / "config.json").read_text(encoding="utf-8"))
-        say(config["token"], int(config["owner"]), text, label=config.get("entry", ""))
+        say(config["token"], int(config["owner"]), text, config.get("url", ""), config.get("entry", ""))
     else:
         print(listing(db, dt.date.today(), a.project))
     return 0

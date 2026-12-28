@@ -104,10 +104,6 @@ def last_refresh(db: sqlite3.Connection) -> dict | None:
     return json.loads(row["v"]) if row else None
 
 
-def help_text(label: str) -> str:
-    return f"\n\n{label}  — чи є, а нема, то запустити\n+ текст  — нова задача своїми словами"
-
-
 def message(db: sqlite3.Connection, label: str, text: str, now: dt.datetime | None = None) -> str:
     """Відповідь на кнопку чи «+ текст»; '' коли повідомлення не про це."""
     now, text = now or _now(), text.strip()
