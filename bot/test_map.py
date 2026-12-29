@@ -326,11 +326,12 @@ class Door(unittest.TestCase):
         db = board.connect(self.home / "board.db")
         self.addCleanup(db.close)
         self.assertTrue(board.entry.health(db, "pc", {"не": "масив"}))
-        self.assertEqual(board.entry.health(db, "pc", [{"name": "збір", "state": "ok", "last": "2030-05-01T10:00:00+00:00"}]), "")
+        self.assertEqual(board.entry.health(db, "pc", [{"name": "збір", "state": "ok", "project": "demo", "last": "2030-05-01T10:00:00+00:00"}]), "")
         self.assertEqual(board.entry.health(db, "london", [{"name": "бот", "state": "щось", "note": "x" * 500}]), "")
         got = data()["health"]
         self.assertEqual(sorted(got), ["london", "pc"])
         self.assertEqual((got["london"]["items"][0]["state"], len(got["london"]["items"][0]["note"])), ("bad", 120))
+        self.assertEqual((got["pc"]["items"][0]["project"], got["london"]["items"][0]["project"]), ("demo", ""))
 
     def test_watch_list_and_marks(self):
         data = lambda: json.loads(self.ask(path="/board.json")[1])["watch"]

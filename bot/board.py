@@ -15,7 +15,7 @@
     python3 board.py said --id K < текст                # написати власнику в чат
     python3 board.py refreshed --id K < текст           # звіт на кнопку «Оновити»: видно на сторінці, не в чаті
     python3 board.py light < json                      # графік відключень світла (формат: entry.light)
-    python3 board.py health --host pc|london < json    # стан служб і задач машини: [{"name","state","note","last"}]
+    python3 board.py health --host pc|london < json    # стан служб і задач машини: [{"name","state","project","note","last"}]
     python3 board.py watch < json                      # список «Дивитись»: [{"title","note","date"}], замінює
     python3 board.py watch-marks                       # відгуки власника на нього (JSON)
 

@@ -126,7 +126,8 @@ def health(db: sqlite3.Connection, host: str, items, now: dt.datetime | None = N
     if not isinstance(items, list) or not all(isinstance(i, dict) and i.get("name") for i in items):
         return "чекаю JSON-масив об'єктів із name"
     clean = [{"name": str(i["name"])[:80], "state": i["state"] if i.get("state") in ("ok", "bad", "off") else "bad",
-              "note": str(i.get("note") or "")[:120], "last": str(i.get("last") or "")[:40]} for i in items[:60]]
+              "note": str(i.get("note") or "")[:120], "last": str(i.get("last") or "")[:40],
+              "project": str(i.get("project") or "")[:40]} for i in items[:60]]
     with db:
         db.execute("BEGIN IMMEDIATE")  # комп і сервер пишуть незалежно
         seen = last_health(db)

@@ -35,6 +35,7 @@ DIR = shape("key name", key=KEY, name=NAME, color={"type": "string", "pattern": 
             cols={"type": "integer", "minimum": 1}, spine={"type": "string", "enum": ["east", "west"]},
             apart={"type": "boolean", "description": "не частина міста: стоїть окремим блоком праворуч, без ліній і місця в SEATS"},
             block={**KEY, "description": "для apart: у якій рамці стоїть; назву рамці дає сторінка (options.zones)"},
+    twin={"type": "boolean", "description": "друга площа вже наявного напрямку: своєї кнопки-фільтра не має"},
             course={"type": "object", "description": "для apart: картки стоять не сіткою, а лінією курсу (README.md, «Лінія курсу»)",
                     "additionalProperties": False, "required": ["groups"], "properties": {
                         "groups": TEXTS, "warn": TEXTS, "here": {"type": ["string", "null"]},

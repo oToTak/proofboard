@@ -938,7 +938,8 @@ function bar() {
   // люди, у яких є картка на дошці чи запис в архіві; перший той, хто дивиться
   const mine = PEOPLE.filter(p => data.cards.some(c => c.who === p.id) || data.records.some(r => (r.who || []).includes(p.id)))
     .sort((a, b) => (b.id === data.me) - (a.id === data.me));
-  const key = JSON.stringify([mine.map(p => [p.id, p.photo, p.name]), DIRS.map(d => [d.key, d.mark])]);
+  const barred = DIRS.filter(d => !d.twin);  // twin: друга площа того самого напрямку, своєї кнопки не має
+  const key = JSON.stringify([mine.map(p => [p.id, p.photo, p.name]), barred.map(d => [d.key, d.mark])]);
   if (key !== barFor) {
     barFor = key;
     refill(people, ...mine.map(p => {
@@ -948,7 +949,7 @@ function bar() {
       b.onclick = () => choose({person: filter.person === p.id ? null : p.id});
       return b;
     }));
-    refill(cats, ...DIRS.map(d => {
+    refill(cats, ...barred.map(d => {
       const b = el("button", "", d.mark);
       b.title = d.name; b.dataset.cat = d.key; b.style.background = d.color;
       b.onclick = () => choose({dir: filter.dir === d.key ? null : d.key});
@@ -958,7 +959,7 @@ function bar() {
   people.className = filter.person === null ? "" : "some";
   cats.className = filter.dir ? "some" : "";
   mine.forEach((p, i) => people.children[i].classList.toggle("on", p.id === filter.person));
-  DIRS.forEach((d, i) => cats.children[i].classList.toggle("on", d.key === filter.dir));
+  barred.forEach((d, i) => cats.children[i].classList.toggle("on", d.key === filter.dir));
 }
 function choose(what) {
   filter = {...NONE, ...what};

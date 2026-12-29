@@ -110,10 +110,44 @@ const short = date => date.split("-").reverse().slice(0, 2).join(".");
 const hash = text => [...text].reduce((n, c) => (Math.imul(n, 31) + c.codePointAt(0)) >>> 0, 0).toString(36);
 let extra = {};  // id не-задачі → її кнопки
 
+// Служби й задачі обох машин, площею на проєкт, кольором і буквами як у «Проєктах». Що без проєкту (диски), стоїть на
+// площі своєї машини. Зверху площі, де щось не гаразд, далі більші; у площі спершу червоне, потім картки з цифрою
+function stateAreas(next, area, card) {
+  const town = new Map(next.board.dirs.map(d => [d.name.toLowerCase(), d])), groups = new Map();
+  for (const [host, [machine, quiet, color, mark]] of Object.entries(HOSTS)) {
+    const report = (next.health || {})[host];
+    if (!report) continue;
+    const silent = Date.now() - new Date(report.at) > quiet * 60000;
+    const items = [...report.items];
+    // мовчазний комп це звичайна річ (вимкнений), мовчазний сервер ні
+    if (silent && host === "london") items.push({name: "Сервер не звітує", state: "bad", note: "з " + when(report.at)});
+    for (const i of items) {
+      const project = i.project || "", key = project ? "s-p-" + hash(project) : "s-" + host, own = town.get(project.toLowerCase());
+      if (!groups.has(key)) groups.set(key, {key, project, list: [],
+        name: project || (silent ? machine + " мовчить" : machine),
+        color: project ? own && own.color || "#5b6670" : color, mark: project ? own && own.mark || project.slice(0, 2) : mark,
+        twin: Boolean(project && own)});  // кнопка проєкту вгорі вже є, другої такої самої не треба
+      groups.get(key).list.push({...i, host, machine, silent, at: report.at,
+        shown: i.state === "bad" ? "bad" : silent || i.state === "off" ? "off" : "ok"});
+    }
+  }
+  const bad = g => g.list.some(i => i.shown === "bad") ? 0 : 1, rank = i => i.shown === "bad" ? 0 : i.note ? 1 : 2;
+  for (const g of [...groups.values()].sort((a, b) => !a.project - !b.project || bad(a) - bad(b) || b.list.length - a.list.length)) {
+    area(g.key, "state", g.name, g.color, g.mark, g.twin);
+    for (const i of g.list.sort((a, b) => rank(a) - rank(b)))
+      card("s-" + i.host + "-" + hash(i.name), g.key, {
+        title: i.note && (i.shown === "bad" || i.note.length <= 34) ? i.name + " · " + i.note : i.name,
+        code: when(i.last) || {ok: "✓", bad: "▲", off: "○"}[i.shown], status: i.shown === "ok" ? "done" : "open",
+        tone: i.shown === "bad" ? "bad" : "", part: i.machine,
+        says: i.shown === "bad" ? "не гаразд" : i.shown === "ok" ? "працює" : i.silent ? "давно не звітував" : "вимкнено",
+        text: [i.note, i.last && "Востаннє: " + when(i.last), "Дані за " + when(i.at)].filter(Boolean).join("\n\n")});
+  }
+}
+
 function compose(next) {
   const dirs = [], cards = [];
   extra = {};
-  const area = (key, block, name, color, mark) => dirs.push({key, block, name, color, mark, apart: true, ideas: []});
+  const area = (key, block, name, color, mark, twin) => dirs.push({key, block, name, color, mark, twin, apart: true, ideas: []});
   const card = (id, dir, what, deeds = []) => { if (!extra[id]) { extra[id] = deeds; cards.push({id, dir, reports: [], ...what}); } };
   if (next.light) {  // відключення світла: сьогодні й завтра смугами; нема графіка на день, то й відключень не оголошено
     const light = next.light, now = new Date(), stale = now - new Date(light.at) > 2 * 3600000;
@@ -136,25 +170,7 @@ function compose(next) {
       text: p.host || !p.seen ? "" : "Бачили: " + when(p.seen)},
       p.host ? [] : [{text: "Покликати", run: () => send("", "entry")}]);
   }
-  for (const [host, [name, quiet, color, mark]] of Object.entries(HOSTS)) {
-    const report = (next.health || {})[host];
-    if (!report) continue;
-    const silent = Date.now() - new Date(report.at) > quiet * 60000;
-    const items = [...report.items];
-    // мовчазний комп це звичайна річ (вимкнений), мовчазний сервер ні
-    if (silent && host === "london") items.unshift({name: "Сервер не звітує", state: "bad", note: "з " + when(report.at)});
-    items.sort((a, b) => (a.state === "bad" ? 0 : 1) - (b.state === "bad" ? 0 : 1));
-    area("s-" + host, "state", silent ? name + " мовчить" : name, color, mark);
-    for (const i of items) {
-      const state = i.state === "bad" ? "bad" : silent || i.state === "off" ? "off" : "ok";
-      card("s-" + host + "-" + hash(i.name), "s-" + host, {
-        title: i.note && (state === "bad" || i.note.length <= 34) ? i.name + " · " + i.note : i.name,
-        code: when(i.last) || {ok: "✓", bad: "▲", off: "○"}[state], status: state === "ok" ? "done" : "open",
-        tone: state === "bad" ? "bad" : "",
-        says: state === "bad" ? "не гаразд" : state === "ok" ? "працює" : silent ? "давно не звітував" : "вимкнено",
-        text: [i.note, i.last && "Востаннє: " + when(i.last), "Дані за " + when(report.at)].filter(Boolean).join("\n\n")});
-    }
-  }
+  stateAreas(next, area, card);
   const missed = next.missed || [];
   if (missed.length) {  // те, що сесії не записали самі: видно, що щось пішло не так
     area("s-missed", "state", "Не записалось", "#8a4b0f", "Нз");
