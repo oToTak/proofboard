@@ -65,6 +65,8 @@ def content(db: sqlite3.Connection, today: dt.date) -> dict:
                 "status": "now" if n in ready else "done" if c["state"] in CLOSED else "open",
                 "part": " · ".join(filter(None, (c["kind"], c["time"]))), "text": "\n\n".join(_about(c) + _file(file)), "reports": said.get(n, [])}
         card.update(_closed(c))
+        if c["kind"] == board.TASK:
+            card["form"] = "task"
         if (first := min(chains[n])) in records:
             card["record"] = records[first]["id"]
         cards.append(card)
@@ -108,7 +110,7 @@ def _big(files: dict[tuple[str, str], dict], live: list[sqlite3.Row], dirs: list
     area = {d["name"].casefold(): d["key"] for d in dirs}
     shown = {(c["project"].casefold(), c["key"]) for c in live if c["state"] not in CLOSED}
     return [{"id": "t" + hashlib.sha1("/".join(k).encode("utf-8")).hexdigest()[:10], "code": "◆", "dir": area[k[0]],
-             "title": _line(t["title"] or t["key"]), "status": "open", "says": "ведуть сесії", "part": "велика задача",
+             "title": _line(t["title"] or t["key"]), "status": "open", "says": "ведуть сесії", "part": "велика задача", "form": "task",
              "text": "\n\n".join(([f"Зараз: {t['state']}"] if t["state"] else []) + _file(t)), "reports": []}
             for k, t in sorted(files.items()) if t["big"] and not t["done"] and k[0] in area and k not in shown]
 

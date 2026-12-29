@@ -1,6 +1,6 @@
 /* Вигляд дошки. Кольори станів і тла сторінка може змінити своїми змінними; кольори напрямків приходять у даних. */
 :root{--page:#eceeed;--card:#fff;--fg:#14171a;--accent:#1b6fb5;--hint:#59616b;--line:rgba(110,118,128,.38);
---now:#ffe39a;--now-line:#d6a000;--done:#bfe7ca;--done-line:#3ba562}
+--now:#ffe39a;--now-line:#d6a000;--done:#bfe7ca;--done-line:#3ba562;--job:#ddd4fb;--job-line:#6a4fc4}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 body{margin:0;background:var(--page);color:var(--fg);font:16px/1.38 system-ui,-apple-system,Roboto,sans-serif;overflow:hidden;overscroll-behavior:none;overflow-wrap:break-word;color-scheme:light}
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%;touch-action:manipulation}
@@ -50,6 +50,7 @@ path{fill:none;stroke-linejoin:round}
 .node,.rec{position:absolute;transition:left .45s,top .45s,opacity .2s}
 .boxes .node{background:var(--card);border:2px solid var(--line);border-radius:11px;transition:left .45s,top .45s,opacity .2s,background-color .3s,border-color .15s,box-shadow .15s}
 .boxes .node[data-s=now]{background:var(--now);border-color:var(--now-line)}
+.boxes .node.job{background:var(--job);border-color:var(--job-line);border-width:2.5px}
 .boxes .node[data-s=done]{background:var(--done);border-color:var(--done-line)}
 .boxes .node[data-tone=bad]{background:#ffd0cb;border-color:#b3261e}
 .near .node{padding:24px 9px 0}
@@ -233,6 +234,7 @@ button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:poin
 #key{display:grid;gap:4px;margin-top:13px;color:var(--hint)}
 #key i{display:inline-block;width:20px;height:13px;border-radius:4px;border:1.5px solid var(--line);margin-right:7px;vertical-align:-2px}
 #key .now{background:var(--now);border-color:var(--now-line)}
+#key .k-task{width:13px;height:17px;background:var(--job);border-color:var(--job-line);vertical-align:-4px}
 #key .done{background:var(--done);border-color:var(--done-line)}
 #side{overflow:auto;min-height:0}
 #side h3{margin:0 0 4px;font-size:15px;line-height:20px}

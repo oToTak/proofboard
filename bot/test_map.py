@@ -62,7 +62,8 @@ class Map(unittest.TestCase):
         self.assertIn("**Як робимо:**\nкрок", cards["1"]["text"])
         self.assertIn("D:\\x\\cv.md", cards["1"]["text"])
         big = next(c for c in cards.values() if c["title"] == "Переробка")
-        self.assertEqual((big["status"], big["part"]), ("open", "велика задача"))
+        self.assertEqual((big["status"], big["part"], big["form"]), ("open", "велика задача", "task"))
+        self.assertNotIn("form", cards["1"])  # питання лишається звичайною карткою
         self.assertIn("пишемо", big["text"])
         self.assertNotIn(big["id"], self.page()["buttons"])
         self.assertTrue(adapter.put_tasks(self.db, {"не": "список"}))
@@ -385,6 +386,7 @@ class Door(unittest.TestCase):
         self.assertEqual(got["said"], "✅ Записав: №2 у «порожній».")
         card = next(c for c in got["page"]["board"]["cards"] if c["id"] == "2")
         self.assertEqual((card["status"], card["part"], card["title"][-1]), ("open", "задача", "…"))
+        self.assertEqual(card["form"], "task")
         self.assertIn("і другий рядок", card["text"])
         self.assertEqual([(a["kind"], a["text"]) for a in board.entry.asks(db, 0)], [("задача", "порожній")])
         self.assertEqual([b["say"] for b in got["page"]["buttons"]["2"]], ["готово", "відмова", "вже"])

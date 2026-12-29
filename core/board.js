@@ -12,6 +12,7 @@ const many = (n, one, few, lot) =>
 const TEXTS = {
   locale: "uk-UA", board: "Дошка задач", whole: "Уся дошка", panel: "Повний текст", close: "Закрити", byPerson: "Фільтр за людиною", byDir: "Фільтр за напрямком",
   states: {open: "не почато", now: "у роботі", done: "виконано"}, nowMore: ", на картці хто",
+  task: "",  // слово в легенді про картки-задачі (form: "task"); порожнє: рядка нема
   lists: {now: "У роботі", open: "Попереду", done: "Виконано"}, inArchive: "В архіві", you: " (ти)", nobody: "без виконавця",
   waiting: "Чекають на інших", awaited: "На них чекають інші", anyOrder: "Порядок байдужий", noTies: "Сильних зв'язків назовні нема.",
   first: "спершу", then: "потім", before: "Спершу ці", after: "Потім ці, чекають на неї", tied: "Пов'язані, порядок байдужий", loose: "Трохи пов'язані, на дошці крапками",
@@ -58,6 +59,7 @@ function build(root) {
     if (more) row.append(el("u", "", more));
     key.append(row);
   }
+  if (TEXTS.task) { const row = el("span"); row.append(el("i", "k-task"), TEXTS.task); key.append(row); }
   if (options.days) key.classList.add("kinds");
   if (options.days) for (const [kind, text] of Object.entries(TEXTS.legend)) {  // чим різняться станції архіву
     const row = el("span");
@@ -599,8 +601,23 @@ function place(e, cls, r) { for (const k in e) if (e[k]) { e[k].className = cls 
 function clear(map, keep) { for (const [id, e] of map) if (!keep.has(id)) { map.delete(id); for (const k in e) if (e[k]) e[k].remove(); } }
 
 const adds = () => [options.add || []].flat();  // один знак біля назви напрямку чи кілька
+/* Задача (form: "task") стоїть у тій самій клітинці, але вужча й вища: угору на 10 (там і так вільно для аватарки), униз,
+   коли під нею не йде жодна лінія. З'єднана стрілкою чи лінією лишається на ширину клітинки, бо лінії приходять у її край */
+const talls = new Map();
+function measureTasks() {
+  talls.clear();
+  const tied = new Set(data.links.flatMap(l => [l.a, l.b]));
+  const ways = [...current.paths, ...current.arrows, ...current.rails].map(p => p.points);
+  for (const c of data.cards) {
+    const p = current.pos.get(c.id);
+    if (c.form !== "task" || !p || p.w || tied.has(c.id)) continue;
+    const r = {x: p.x, y: p.y - 10, w: 118, h: H + 32};
+    const free = !ways.some(points => points.some((q, i) => i && BoardMap.enters(points[i - 1], q, 5, r)));
+    talls.set(c.id, free ? r : {...r, h: H + 10});
+  }
+}
 function render(scroll) {
-  if (laid !== data) { current = layout(data, mode()); laid = data; bounds = null; }
+  if (laid !== data) { current = layout(data, mode()); laid = data; bounds = null; measureTasks(); }
   trail = trail.filter(p => shownIn(p).what && (!p.card || shownIn(p).at(p.card)));
   if (page && !(shownIn(page).what && shownIn(page).at(shownIn(page).id))) { page = null; trail = []; }
   const byId = new Map(data.cards.map(c => [c.id, c])), focus = focusOf(byId), level = id => focus ? focus.cards.get(id) || 0 : 2, chosen = litCard();
@@ -653,11 +670,15 @@ function render(scroll) {
   for (const c of data.cards) {
     const p = current.pos.get(c.id);
     if (!p) continue;
-    const kind = c.stop !== undefined ? " stop" : c.at ? " deed" : "";
+    const kind = c.stop !== undefined ? " stop" : c.at ? " deed" : "", tall = talls.get(c.id);
     const e = piece(nodes, c.id, "node"), who = !kind && stateOf(c) === "now" && c.who != null, low = current.low.has(c.id);
     e.box.dataset.s = stateOf(c);
     e.box.dataset.tone = c.tone || "";
     if (kind) courseNode(e, c, p, kind);
+    else if (tall) {
+      refill(e.near, codeTab(c, way.get(c.id)), fit("title", c.title, tall.w - 18, tall.h - 30, 600, [18, 16.5, 15, 13.5], 1.08));
+      refill(e.far, fit("big", c.title, tall.w - 14, tall.h - 8, 600, [23, 20.5, 18, 16], 1.04));
+    }
     else {
       refill(e.near, codeTab(c, way.get(c.id)), fit("title", c.title, W - 18 - (who && low ? 22 : 0), H - 28, 600, [19, 17], 1.06));
       refill(e.far, fit("big", c.title, W - 14, who ? H - 20 : H - 8, 600, [26, 23, 20.5], 1.04));  // під аватаркою назва сідає нижче
@@ -665,8 +686,8 @@ function render(scroll) {
     if (e.face) e.face.remove();
     e.face = null;
     if (who) { e.face = el("div"); e.face.append(faceOf(c.who)); planes.faces.append(e.face); }
-    place(e, "node" + kind + [" off", " soft", ""][level(c.id)] + (chosen === c.id ? " picked" : chosen && level(c.id) ? " near" : "")
-      + (low ? " low" : "") + (who ? " busy" : ""), {w: W, h: H, ...p});
+    place(e, "node" + kind + (c.form === "task" ? " job" : "") + [" off", " soft", ""][level(c.id)] + (chosen === c.id ? " picked" : chosen && level(c.id) ? " near" : "")
+      + (low ? " low" : "") + (who ? " busy" : ""), tall || {w: W, h: H, ...p});
   }
   drawCourses(focus, level);
   drawDays(focus);
@@ -1154,7 +1175,7 @@ function targetAt(cx, cy) {
   const area = () => regions().find(q => q.rects.some(r => hit(r, p)));
   const toArea = a => ({do: "dir", id: a.key, at: p, rects: a.rects}), toZone = () => ({do: "zone", id: zone.key, to: seen, rects: []});
   if (near()) {
-    for (const [id, q] of current.pos) { const r = {x: q.x, y: q.y, w: q.w || W, h: q.h || H}; if (hit(r, p)) return {do: "card", id, rects: [r]}; }
+    for (const [id, q] of current.pos) { const r = talls.get(id) || {x: q.x, y: q.y, w: q.w || W, h: q.h || H}; if (hit(r, p)) return {do: "card", id, rects: [r]}; }
     for (const [id, r] of current.recs) if (hit(r, p)) return {do: "rec", id, rects: [r]};
     if (current.days) {
       for (const d of current.days.dots) if (hit(d.hit, p)) return {do: "dot", id: d.id, rects: [d.hit]};

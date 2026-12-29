@@ -220,7 +220,7 @@ function show(next) {
   Board.start(document.body, board, {
     days: true,  // архів днями: лінія метро на кожен напрямок, станція на кожну закриту картку
     zones: {files: "Архів", town: "Проєкти", state: "Стан", apart: "Універ", watch: "Дивитись"},
-    texts: {stopSkip: "Занести в картки: ", states: {open: "ще чекає", now: "можна зараз", done: "закрито"}, nowMore: "", reports: "Відповіді", noReport: "Відповіді нема.",
+    texts: {stopSkip: "Занести в картки: ", states: {open: "ще чекає", now: "можна зараз", done: "закрито"}, task: "задача для сесій", nowMore: "", reports: "Відповіді", noReport: "Відповіді нема.",
       history: n => "Закриті картки: " + n},
     actions: card => extra[card.id] || (page.buttons[card.id] || []).map(b => ({text: b.text, ask: b.ask, run: own => send(card.id, b.say, own)})),
     add: [{sign: "+", title: "Задача в цей проєкт", run: d => askTask(d.name)},
