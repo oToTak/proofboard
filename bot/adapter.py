@@ -57,21 +57,60 @@ def content(db: sqlite3.Connection, today: dt.date) -> dict:
             records[n] = _record([by_id[i] for i in sorted(chain)], waits, said, keys)
 
     ready = {c["id"] for c in board.split_open(db, today)[0]}
-    cards = []
+    cards, files = [], _tasks(db)
     for c in live:
         n = c["id"]
+        file = files.get((c["project"].casefold(), c["key"]))
         card = {"id": str(n), "code": f"№{n}", "dir": keys[c["project"].casefold()], "title": _title(c),  # код той самий, що в боті
                 "status": "now" if n in ready else "done" if c["state"] in CLOSED else "open",
-                "part": " · ".join(filter(None, (c["kind"], c["time"]))), "text": "\n\n".join(_about(c)), "reports": said.get(n, [])}
+                "part": " · ".join(filter(None, (c["kind"], c["time"]))), "text": "\n\n".join(_about(c) + _file(file)), "reports": said.get(n, [])}
         card.update(_closed(c))
         if (first := min(chains[n])) in records:
             card["record"] = records[first]["id"]
         cards.append(card)
     kept = dict(db.execute("SELECT k, v FROM kv WHERE k IN ('uni', 'uni_show')").fetchall())
     areas, topics = uni.shown(json.loads(kept["uni"]), json.loads(kept.get("uni_show", "[]"))) if "uni" in kept else ([], [])
-    return {"dirs": dirs + areas, "people": [], "cards": cards + topics, "records": list(records.values()), "inbox": None,
+    return {"dirs": dirs + areas, "people": [], "cards": cards + topics + _big(files, live, dirs), "records": list(records.values()), "inbox": None,
             "links": [{"a": str(a), "b": str(b), "t": "d"} for a, before in (waits | _decor(db, live, waits)).items()
                       for b in before]}
+
+
+TASK_FIELDS = {"project": 80, "key": 40, "title": 200, "state": 300, "how": 1500, "path": 500}
+
+
+def put_tasks(db: sqlite3.Connection, rows) -> str:
+    """Замінити список файлів задач. Повертає, що не так (тоді старий лишається), або ''."""
+    if not isinstance(rows, list) or not all(isinstance(r, dict) and r.get("project") and r.get("key") for r in rows):
+        return "чекаю JSON-масив об'єктів із project і key"
+    kept = [{**{k: str(r.get(k) or "")[:size] for k, size in TASK_FIELDS.items()},
+             "big": bool(r.get("big")), "done": bool(r.get("done"))} for r in rows[:500]]
+    with db:
+        db.execute("INSERT OR REPLACE INTO kv VALUES('tasks', ?)", (json.dumps(kept, ensure_ascii=False),))
+    return ""
+
+
+def _tasks(db: sqlite3.Connection) -> dict[tuple[str, str], dict]:
+    row = db.execute("SELECT v FROM kv WHERE k='tasks'").fetchone()
+    return {(t["project"].casefold(), board.clean(t["key"]).casefold()): t for t in (json.loads(row["v"]) if row else [])}
+
+
+def _file(task: dict | None) -> list[str]:
+    """Що дописати під карткою з файла задачі: як її робимо і де він лежить."""
+    if not task:
+        return []
+    return ([f"**Як робимо:**\n{task['how']}"] if task["how"] else []) + ([_copied("Файл задачі", task["path"])] if task["path"] else [])
+
+
+def _big(files: dict[tuple[str, str], dict], live: list[sqlite3.Row], dirs: list[dict]) -> list[dict]:
+    """Великі задачі, які ведуть сесії: по одному запису, без кнопок і не жовті (від власника нічого не чекають).
+
+    Коли на той самий ключ уже є відкрита картка, другого запису нема."""
+    area = {d["name"].casefold(): d["key"] for d in dirs}
+    shown = {(c["project"].casefold(), c["key"]) for c in live if c["state"] not in CLOSED}
+    return [{"id": "t" + hashlib.sha1("/".join(k).encode("utf-8")).hexdigest()[:10], "code": "◆", "dir": area[k[0]],
+             "title": _line(t["title"] or t["key"]), "status": "open", "says": "ведуть сесії", "part": "велика задача",
+             "text": "\n\n".join(([f"Зараз: {t['state']}"] if t["state"] else []) + _file(t)), "reports": []}
+            for k, t in sorted(files.items()) if t["big"] and not t["done"] and k[0] in area and k not in shown]
 
 
 def _bare_key(name: str) -> str:

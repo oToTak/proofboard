@@ -49,6 +49,26 @@ class Map(unittest.TestCase):
         self.add(asked)
         self.assertTrue(self.cards()["5"]["text"].startswith("**Суть:** перенесено.\n**Пояснення:**\n- перше\n\nЯк:"))
 
+    def test_task_file_goes_under_its_card_and_big_one_stands_alone(self):
+        rows = [{"project": "Demo", "key": "CV", "title": "а", "state": "відкрита", "how": "крок", "path": "D:\\x\\cv.md", "big": True},
+                {"project": "demo", "key": "велика", "title": "Переробка", "state": "відкрита · пишемо", "big": True, "path": "D:\\x\\v.md"},
+                {"project": "demo", "key": "дрібна", "title": "лише для сесій", "path": "D:\\x\\d.md"},
+                {"project": "demo", "key": "стара", "title": "зроблена", "big": True, "done": True},
+                {"project": "нема такого", "key": "x", "title": "без площі", "big": True}]
+        before = len(self.cards())
+        self.assertEqual(adapter.put_tasks(self.db, rows), "")
+        cards = self.cards()
+        self.assertEqual(len(cards), before + 1)  # ні дрібна, ні зроблена, ні друга cv не з'явились
+        self.assertIn("**Як робимо:**\nкрок", cards["1"]["text"])
+        self.assertIn("D:\\x\\cv.md", cards["1"]["text"])
+        big = next(c for c in cards.values() if c["title"] == "Переробка")
+        self.assertEqual((big["status"], big["part"]), ("open", "велика задача"))
+        self.assertIn("пишемо", big["text"])
+        self.assertNotIn(big["id"], self.page()["buttons"])
+        self.assertTrue(adapter.put_tasks(self.db, {"не": "список"}))
+        self.assertEqual(adapter.put_tasks(self.db, []), "")
+        self.assertEqual(len(self.cards()), before)
+
     def test_projects_states_and_arrows(self):
         shown = self.page()["board"]
         self.assertEqual([d["name"] for d in shown["dirs"][:2]], ["demo", "Інший проєкт"])
@@ -380,6 +400,19 @@ class Door(unittest.TestCase):
             self.assertEqual(board.upsert(db, {**row, "text": "інше"}), "")
             self.assertEqual(board.upsert(db, {**row, "done": "тести"}), "закрита")
         self.assertEqual(board.unclosed(db, "порожній"), [])
+
+    def test_launch_from_the_page_field(self):
+        post = lambda project, own="": json.loads(self.ask("POST", data={"id": project, "a": "launch", "own": own})[1])
+        db = board.connect(self.home / "board.db")
+        self.addCleanup(db.close)
+        board.put_projects(db, ["demo"])
+        self.assertFalse(post("чужий")["ok"])
+        self.assertIn("Комп мовчить", post("demo", "спершу звук\nпотім решта")["said"])
+        self.assertIn("Уже попросив", post("demo")["said"])  # порожній повтор не дублюється, нові слова не губляться
+        web.entry.alive(db, "pc", False)
+        self.assertIn("✅", post("demo", "ще одне")["said"])
+        self.assertEqual([(a["kind"], json.loads(a["text"])["text"]) for a in board.entry.asks(db, 0)],
+                         [("оркестратор", "спершу звук\nпотім решта"), ("оркестратор", "ще одне")])
 
     def test_answer_from_card_and_restart(self):
         origin = f"http://127.0.0.1:{self.server.server_port}"

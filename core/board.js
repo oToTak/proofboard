@@ -598,6 +598,7 @@ function piece(map, id, kind) {
 function place(e, cls, r) { for (const k in e) if (e[k]) { e[k].className = cls + (k === "face" ? " at" : ""); put(e[k], r); } }
 function clear(map, keep) { for (const [id, e] of map) if (!keep.has(id)) { map.delete(id); for (const k in e) if (e[k]) e[k].remove(); } }
 
+const adds = () => [options.add || []].flat();  // один знак біля назви напрямку чи кілька
 function render(scroll) {
   if (laid !== data) { current = layout(data, mode()); laid = data; bounds = null; }
   trail = trail.filter(p => shownIn(p).what && (!p.card || shownIn(p).at(p.card)));
@@ -617,7 +618,7 @@ function render(scroll) {
       label.append(first);
       if (rest.length) label.append(el("span", "beside", "\u00a0" + rest.join(" ")));
       label.append(el("i", "", a.dir.mark));
-      if (options.add && options.add.has(a.dir)) { const plus = el("b", "add", "+"); plus.title = options.add.title; label.append(plus); }
+      adds().forEach((x, i) => { if (x.has(a.dir)) { const sign = el("b", "add", x.sign || "+"); sign.title = x.title; sign.dataset.add = i; label.append(sign); } });
       if (rest.length) { const under = el("span", "under", rest.join(" ")); under.setAttribute("aria-hidden", "true"); label.append(under); }
       labels.set(k, label); ideas.set(k, list);
       planes.heads.append(label); planes.near.append(list);
@@ -1163,8 +1164,10 @@ function targetAt(cx, cy) {
     for (const [id, r] of current.inbox ? current.inbox.slips : []) if (hit(r, p)) return {do: "slip", id, rects: [r]};
     for (const a of current.areas) if ((a.dir.ideas || []).length && hit(a.list, p)) return {do: "ideas", id: a.dir.key, rects: [a.list]};
     for (const [id, e] of labels) {  // назва з «+»: додати в цей напрямок
-      const r = e.querySelector(".add") && e.getBoundingClientRect();
-      if (r && cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom) return {do: "add", id, rects: []};
+      const signs = [...e.querySelectorAll(".add")], r = signs.length && e.getBoundingClientRect();
+      if (!r || cx < r.left || cx > r.right || cy < r.top || cy > r.bottom) continue;
+      const far = sign => { const s = sign.getBoundingClientRect(); return Math.abs(cx - (s.left + s.right) / 2); };
+      return {do: "add", id, n: +signs.reduce((a, b) => far(b) < far(a) ? b : a).dataset.add, rects: []};  // найближчий знак
     }
     if (!page) {  // порожнє місце площі чи блоку: стати по центру; уже там: крок назад
       const a = area(), to = a && dirView(a.key, p);
@@ -1186,7 +1189,7 @@ function act(t) {
   else if (t.do === "day") toggleDay(t.id);
   else if (t.do === "dir") move(dirView(t.id, t.at), "fly");
   else if (t.do === "zone") move(t.to, "fly");
-  else if (t.do === "add") { opened = performance.now(); options.add.run(DIR.get(t.id)); }
+  else if (t.do === "add") { opened = performance.now(); adds()[t.n].run(DIR.get(t.id)); }
   else if (page) close();
   else if (!near() && (filter.dir || filter.person !== null)) choose({});
   else move(wholeView(), "fly");

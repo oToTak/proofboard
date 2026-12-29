@@ -8,6 +8,10 @@
     python3 board.py uni < uni.json    # замінити знімок навчання на карті (робить uni.py)
     python3 board.py projects < names.json  # JSON-масив назв проєктів: куди ще можна кинути задачу зі сторінки
 
+    python3 board.py tasks < tasks.json     # JSON-масив файлів задач, замінює: [{"project","key","title","state","done",
+                                            # "big","how","path"}]. Під картку з тим самим ключем лягає «Як» і шлях; "big"
+                                            # без своєї картки стоїть одним записом, поки не "done". Решти не видно
+
 Вхід із телефона (entry.py), лише коли в config.json є "entry":
     python3 board.py asks --after N [--wait S]          # запити після номера N; з --wait чекає на перший
     python3 board.py alive --host pc|london --presence yes|no   # мітка «живий»; друкує мітки всіх
@@ -532,7 +536,7 @@ def run(db: sqlite3.Connection, config: dict) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=("run", "add", "answers", "list", "open", "projects", "uni", "uni-show", "asks", "alive", "take", "said", "refreshed", "health", "watch", "watch-marks", "light"))
+    ap.add_argument("command", choices=("run", "add", "answers", "list", "open", "projects", "tasks", "uni", "uni-show", "asks", "alive", "take", "said", "refreshed", "health", "watch", "watch-marks", "light"))
     ap.add_argument("project", nargs="?", default="")
     ap.add_argument("--after", type=int, default=0)
     ap.add_argument("--wait", type=float, default=0)
@@ -574,6 +578,12 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(row, ensure_ascii=False))
     elif a.command == "projects":
         if problem := put_projects(db, json.load(sys.stdin)):
+            print(problem, file=sys.stderr)
+            return 1
+    elif a.command == "tasks":
+        import adapter  # тут, бо він сам бере board
+
+        if problem := adapter.put_tasks(db, json.load(sys.stdin)):
             print(problem, file=sys.stderr)
             return 1
     elif a.command == "uni":

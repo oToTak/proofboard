@@ -51,6 +51,13 @@ def task(db, project: str, text: str) -> str:
     return f"✅ Записав: №{n} у «{project}»."
 
 
+def launch(db, project: str, text: str) -> str:
+    """«Запустити» на площі проєкту: сесія, що веде його задачі, з корективами з поля (можна порожнім)."""
+    if project not in board.projects(db):
+        return "❓ Нема такого проєкту: вибери зі списку."
+    return entry.launch(db, project, board.lines(text)[:4000])
+
+
 def shown(db) -> dict:
     # "collector": збиралка хоч раз озивалась, тож є кому виконати «Оновити»
     return {**adapter.page(db, dt.date.today()), "projects": board.projects(db),
@@ -132,6 +139,8 @@ def handler(home: Path):
                     said = watch.mark(db, data.get("id", ""), data.get("mark", ""), data.get("own", ""))
                 elif data.get("a") == "task":
                     said = task(db, data.get("id", ""), data.get("own", ""))
+                elif data.get("a") == "launch":
+                    said = launch(db, data.get("id", ""), data.get("own", ""))
                 else:
                     said = answer(db, data, dt.date.today())
                 page = shown(db)

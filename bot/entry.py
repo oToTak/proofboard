@@ -3,7 +3,8 @@
 Бот лише зберігає запити й показує, хто живий. Забирає їх і щось запускає інша програма командами board.py:
 asks, alive, take, said, refreshed. Кнопка входу вмикається ключем "entry" (напис на ній) в config.json.
 Запити зі сторінки: "задача" (текст: проєкт, щоб збиралка одразу віддала її сесіям) і "оновити" (зібрати все зараз;
-виконує збиралка на ПК, а коли ПК мовчить, на сервері, і звітує командою refreshed).
+виконує збиралка на ПК, а коли ПК мовчить, на сервері, і звітує командою refreshed). "оркестратор" (текст: JSON
+{"project", "text"}): відкрити сесію, що веде задачі проєкту, з корективами власника; звіт іде командою said.
 Команда health приймає від тієї ж збиралки стан служб і задач машини для кнопки «Стан».
 """
 
@@ -18,6 +19,7 @@ FRESH = 90  # с: стільки віримо останній мітці
 AGAIN = 300  # с: стільки незабраний запит на запуск не дублюється
 HOSTS = {"pc": "комп", "london": "Лондон"}
 REFRESH = "оновити"
+LAUNCH = "оркестратор"
 
 
 def _now() -> dt.datetime:
@@ -107,6 +109,20 @@ def refresh(db: sqlite3.Connection, now: dt.datetime | None = None) -> tuple[int
     pc = hosts(db).get("pc")
     on = pc and _age(pc["at"], now) <= FRESH
     return n, "Оновлюю з компа й Лондона…" if on else "Комп мовчить: беру лише з Лондона, до хвилини…"
+
+
+def launch(db: sqlite3.Connection, project: str, text: str, now: dt.datetime | None = None) -> str:
+    """Кнопка «Запустити» на площі проєкту. Незабраний свіжий запит без нових слів не дублюється."""
+    now = now or _now()
+    for row in db.execute("SELECT at, text FROM asks WHERE kind=? AND taken IS NULL ORDER BY id DESC", (LAUNCH,)).fetchall():
+        old = json.loads(row["text"])
+        if _age(row["at"], now) < AGAIN and old["project"] == project and text in ("", old["text"]):
+            return f"Уже попросив запустити «{project}» ({ago(row['at'], now)}), ще не забрали."
+    ask(db, LAUNCH, json.dumps({"project": project, "text": text}, ensure_ascii=False), now)
+    pc = hosts(db).get("pc")
+    if pc and _age(pc["at"], now) <= FRESH:
+        return f"✅ Попросив запустити «{project}». Що вийшло, бот напише в чат."
+    return f"Комп мовчить. Запит на «{project}» записав, але за 10 хвилин він застаріє: тоді натисни ще раз."
 
 
 def refreshed(db: sqlite3.Connection, n: int, text: str, now: dt.datetime | None = None) -> None:

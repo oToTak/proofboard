@@ -116,7 +116,8 @@ Board.start(document.body, page, {
                     {text: "Відкрити", href: "https://…"}],
   attach: (report, card) => sendReport(report, card),                      // нерозібраний звіт → картка
   picture: photo => address(photo),                                        // Promise з адресою картинки або null
-  add: {title: "Задача сюди", has: dir => true, run: dir => ask(dir)},     // «+» біля назви напрямку (коли його читати)
+  add: {title: "Задача сюди", has: dir => true, run: dir => ask(dir)},     // «+» біля назви напрямку (коли його читати);
+                                                                           // кілька знаків: масив, у кожного свій sign: "▶"
   opener: text => href_or_null,                                            // блок ``` цілком стає посиланням
 });
 Board.update(page);        // нові дані; дошка лишається там, де на неї дивляться

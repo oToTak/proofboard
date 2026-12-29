@@ -19,6 +19,7 @@ border-radius:12px;background:#22272c;color:#fff;font-size:16px;line-height:1.35
 #task::backdrop{background:rgba(20,23,26,.35)}
 #task header{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;font-size:20px;font-weight:700}
 #task header button{width:40px;height:40px;font-size:26px;line-height:1}
+#task .chips[hidden]{display:none}
 #task .chips{display:flex;flex-wrap:wrap;gap:6px;max-height:34vh;overflow:auto;margin-bottom:10px}
 #task .chips button{padding:8px 12px;border:1.5px solid #cfd5d8;border-radius:999px;background:#fff;font-size:15px}
 #task .chips button[aria-pressed=true]{border-color:#14171a;background:#14171a;color:#fff}
@@ -33,9 +34,9 @@ border-radius:12px;background:#22272c;color:#fff;font-size:16px;line-height:1.35
 <body>
 <div id="said" role="status" hidden><span></span><button type="button">Скасувати</button></div>
 <dialog id="task" aria-label="Нова задача">
-  <header>Задача в проєкт<button type="button" class="shut" title="Закрити">×</button></header>
+  <header><span></span><button type="button" class="shut" title="Закрити">×</button></header>
   <div class="chips"></div>
-  <textarea placeholder="Що зробити"></textarea>
+  <textarea></textarea>
   <p hidden></p>
   <button type="button" class="send">Додати</button>
 </dialog>
@@ -54,23 +55,39 @@ function note(text, card) {  // card: яку картку можна тут же
 }
 said.onclick = e => { if (e.target !== undo) said.hidden = true; };
 
-/* Задача в проєкт: сесія того проєкту побачить її на старті. Набране зберігається, доки не відправлене (поганий зв'язок на вулиці) */
+/* Одне вікно на два діла: задача в проєкт (сесія того проєкту побачить її на старті) і запуск сесії, що веде всі його
+   задачі, з корективами наперед (можна й без них). Набране зберігається, доки не відправлене (поганий зв'язок на вулиці) */
 const dialog = document.getElementById("task"), idea = dialog.querySelector("textarea"), chips = dialog.querySelector(".chips");
 const sendTask = dialog.querySelector(".send"), wrong = dialog.querySelector("p");
-let target = "", asked = 0;
+const DEEDS = {
+  task: {head: "Задача в проєкт", hint: "Що зробити", draft: "draft", empty: false, label: name => "Додати в " + name},
+  launch: {head: "Запустити оркестратора", hint: "Корективи перед запуском (можна порожнім). Він візьме всі задачі проєкту",
+    draft: "draft-launch", empty: true, label: name => "Запустити " + name},
+};
+let target = "", asked = 0, deed = "task";
 function choose(name) {
   target = name;
   for (const b of chips.children) b.setAttribute("aria-pressed", b.textContent === target);
   ready();
 }
-const ready = () => { sendTask.disabled = !target || !idea.value.trim(); sendTask.textContent = target ? "Додати в " + target : "Вибери проєкт"; };
-function askTask(name = "") {
+const ready = () => {
+  sendTask.disabled = !target || !(DEEDS[deed].empty || idea.value.trim());
+  sendTask.textContent = target ? DEEDS[deed].label(target) : "Вибери проєкт";
+};
+// чернетка запуску своя в кожного проєкту: корективи одного не мають поїхати в інший
+const draft = () => DEEDS[deed].draft + (deed === "launch" ? "-" + target : "");
+function askTask(name = "", what = "task") {
+  deed = what;
+  dialog.querySelector("header span").textContent = dialog.ariaLabel = DEEDS[deed].head;
+  idea.placeholder = DEEDS[deed].hint;
+  chips.hidden = deed === "launch";
   chips.replaceChildren(...page.projects.map(project => {
     const b = document.createElement("button");
     b.type = "button"; b.textContent = project; b.onclick = () => choose(project);
     return b;
   }));
-  idea.value = localStorage.getItem("draft") || "";
+  target = name;
+  idea.value = localStorage.getItem(draft()) || "";
   wrong.hidden = true;
   asked = performance.now();
   dialog.showModal();
@@ -80,14 +97,14 @@ function askTask(name = "") {
 // після дотику по дошці браузер шле ще й click у ту саму точку, а там уже кнопка щойно відкритого вікна
 dialog.addEventListener("click", e => { if (performance.now() - asked < 400) { e.preventDefault(); e.stopPropagation(); } }, true);
 dialog.querySelector(".shut").onclick = () => dialog.close();
-idea.oninput = () => { localStorage.setItem("draft", idea.value); ready(); };
+idea.oninput = () => { localStorage.setItem(draft(), idea.value); ready(); };
 idea.onkeydown = e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) sendTask.click(); };
 sendTask.onclick = async () => {
   if (sendTask.disabled) return;
   sendTask.disabled = true;
-  const failed = await send(target, "task", idea.value);
+  const failed = await send(target, deed, idea.value);
   wrong.textContent = failed || ""; wrong.hidden = !failed;
-  if (!failed) { localStorage.removeItem("draft"); idea.value = ""; dialog.close(); }
+  if (!failed) { localStorage.removeItem(draft()); idea.value = ""; dialog.close(); }
   ready();
 };
 // шлях на моєму комп'ютері: відкриває pc/open.py, зареєстрований там як схема boardopen: (на телефоні посилання нема)
@@ -206,7 +223,9 @@ function show(next) {
     texts: {stopSkip: "Занести в картки: ", states: {open: "ще чекає", now: "можна зараз", done: "закрито"}, nowMore: "", reports: "Відповіді", noReport: "Відповіді нема.",
       history: n => "Закриті картки: " + n},
     actions: card => extra[card.id] || (page.buttons[card.id] || []).map(b => ({text: b.text, ask: b.ask, run: own => send(card.id, b.say, own)})),
-    add: {title: "Задача в цей проєкт", has: d => !d.apart && page.projects.includes(d.name), run: d => askTask(d.name)},
+    add: [{sign: "+", title: "Задача в цей проєкт", run: d => askTask(d.name)},
+          {sign: "▶\ufe0e", title: "Запустити оркестратора проєкту", run: d => askTask(d.name, "launch")}]
+      .map(x => ({...x, has: d => !d.apart && page.projects.includes(d.name)})),
     opener,
   });
   if (page.collector) document.getElementById("tools").prepend(refreshButton());
@@ -248,7 +267,7 @@ async function send(id, say, own = "", extra = {}) {
   if (!got.ok) return got.said;
   if (got.ask) ticket = got.ask;
   show(got.page);
-  if (say !== "watch") note(got.said, say === "назад" || say === "task" ? null : id);  // id порожній: кнопка входу, скасовувати нема чого
+  if (say !== "watch") note(got.said, ["назад", "task", "launch"].includes(say) ? null : id);  // id порожній: кнопка входу, скасовувати нема чого
 }
 async function load() {
   try {
