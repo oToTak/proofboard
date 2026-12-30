@@ -389,7 +389,8 @@ class Door(unittest.TestCase):
         self.assertEqual(card["form"], "task")
         self.assertIn("і другий рядок", card["text"])
         self.assertEqual([(a["kind"], a["text"]) for a in board.entry.asks(db, 0)], [("задача", "порожній")])
-        self.assertEqual([b["say"] for b in got["page"]["buttons"]["2"]], ["готово", "відмова", "вже"])
+        self.assertEqual([b["say"] for b in got["page"]["buttons"]["2"] if "say" in b], ["готово", "відмова", "вже"])
+        self.assertEqual([b["act"] for b in got["page"]["buttons"]["2"] if "act" in b], ["allow", "edit"])
         # сесії проєкту вона видна зі своїм ключем, власнику окремо від того, що чекає на нього
         self.assertEqual(board.unclosed(db, "порожній"),
                          [{"id": 2, "project": "порожній", "key": "задача-2", "kind": "задача", "text": " ".join(long.split()), "state": "open"}])

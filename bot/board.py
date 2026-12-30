@@ -88,9 +88,12 @@ def connect(path: str | Path) -> sqlite3.Connection:
             id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, kind TEXT, text TEXT, taken TEXT);
     """)
     have = {c["name"] for c in db.execute("PRAGMA table_info(cards)")}
-    for column in ("place", "about"):
+    for column in ("place", "about", "allow", "edited", "was"):
         if column not in have:  # база, заведена раніше
             db.execute(f"ALTER TABLE cards ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+            if column == "allow":  # задачі, видані до появи дозволу, сесії вже беруть: не відбираємо
+                with db:
+                    db.execute("UPDATE cards SET allow='раніше' WHERE kind=?", (TASK,))
     return db
 
 
@@ -183,13 +186,42 @@ def upsert(db: sqlite3.Connection, card: dict) -> str:
     return "оновлена"
 
 
-def add_task(db: sqlite3.Connection, project: str, text: str) -> int:
+def add_task(db: sqlite3.Connection, project: str, text: str, allow: str = "") -> int:
     """Задача власника для сесії проєкту. Повертає номер картки."""
     with db:
         n = db.execute("INSERT INTO cards(project, key, at, kind, text, time, after, next, how, options, since, due)"
                        " VALUES(?,'',?,?,?,'','[]','','','[]','','')", (project, now(), TASK, text)).lastrowid
-        db.execute("UPDATE cards SET key=? WHERE id=?", (f"{TASK}-{n}", n))
+        db.execute("UPDATE cards SET key=?, allow=? WHERE id=?", (f"{TASK}-{n}", allow, n))
     return n
+
+
+def _own_task(db: sqlite3.Connection, n: int) -> sqlite3.Row | None:
+    card = db.execute("SELECT * FROM cards WHERE id=?", (n,)).fetchone()
+    return card if card and card["kind"] == TASK and card["state"] not in ("done", "refused", "removed") else None
+
+
+def edit_task(db: sqlite3.Connection, n: int, text: str) -> str:
+    """Новий текст уже виданої задачі. Попередній лишається в "was": сесія, що вже робить, бачить, що змінилось."""
+    text = lines(text)[:4000]
+    with db:
+        card = _own_task(db, n)
+        if not card:
+            return "❓ Редагувати можна лише відкриту задачу."
+        if not text:
+            return "❓ Порожню задачу не записую: щоб прибрати, натисни «Не треба»."
+        if text == card["text"]:
+            return "Текст той самий."
+        db.execute("UPDATE cards SET text=?, was=?, edited=? WHERE id=?", (text, card["text"], now(), n))
+    return f"✅ Задачу №{n} змінено."
+
+
+def allow_task(db: sqlite3.Connection, n: int, who: str) -> str:
+    """Дозвіл на старт виконання: who це "автор" чи "presence", порожнє забирає дозвіл."""
+    with db:
+        if not _own_task(db, n):
+            return "❓ Дозвіл буває лише у відкритої задачі."
+        db.execute("UPDATE cards SET allow=? WHERE id=?", (who, n))
+    return f"✅ №{n}: " + ("можна виконувати." if who else "дозвіл забрано.")
 
 
 def projects(db: sqlite3.Connection) -> list[str]:
@@ -324,6 +356,47 @@ def details(db: sqlite3.Connection, n: int) -> str:
 
 
 # ---------- відповіді ----------
+
+DOC = 20_000  # знаків на один опис: промпт чи налаштування
+DOCS = 300_000  # на всі разом: сторінка тягне їх щохвилини
+
+
+def put_built(db: sqlite3.Connection, rows) -> str:
+    """Замінити описи «як це побудовано»: [{"project","name","text"}]. Повертає, що не так, або ''."""
+    if not isinstance(rows, list) or not all(isinstance(r, dict) and r.get("project") and r.get("name") for r in rows):
+        return "чекаю JSON-масив об'єктів із project, name і text"
+    kept = [{"project": clean(r["project"])[:80], "name": clean(r["name"])[:120], "text": str(r.get("text") or "")[:DOC]}
+            for r in rows]
+    if sum(len(r["text"]) for r in kept) > DOCS:
+        return f"разом понад {DOCS} знаків"
+    with db:
+        db.execute("INSERT OR REPLACE INTO kv VALUES('built', ?)", (json.dumps(kept, ensure_ascii=False),))
+    return ""
+
+
+def built(db: sqlite3.Connection) -> list[dict]:
+    row = db.execute("SELECT v FROM kv WHERE k='built'").fetchone()
+    return json.loads(row["v"]) if row else []
+
+
+WORK_DAYS = 45
+
+
+def put_work(db: sqlite3.Connection, rows) -> str:
+    """Дописати зроблене: [{"day": "РРРР-ММ-ДД", "project", "lines": [...]}]. Той самий день і проєкт заміняється."""
+    try:
+        new = {(dt.date.fromisoformat(r["day"]).isoformat(), clean(r["project"])[:80]):
+               [clean(x)[:300] for x in r["lines"] if clean(x)][:60] for r in rows}
+    except (KeyError, TypeError, ValueError) as e:
+        return f"чекаю JSON-масив із day, project і lines ({type(e).__name__})"
+    with db:
+        row = db.execute("SELECT v FROM kv WHERE k='work'").fetchone()
+        kept = {(d, p): done for d, p, done in (json.loads(row["v"]) if row else [])} | new
+        days = sorted({d for d, _ in kept})[-WORK_DAYS:]
+        out = [[d, p, done] for (d, p), done in sorted(kept.items()) if d in days and done]
+        db.execute("INSERT OR REPLACE INTO kv VALUES('work', ?)", (json.dumps(out, ensure_ascii=False),))
+    return ""
+
 
 class Unclear(ValueError):
     pass
@@ -536,7 +609,7 @@ def run(db: sqlite3.Connection, config: dict) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=("run", "add", "answers", "list", "open", "projects", "tasks", "uni", "uni-show", "asks", "alive", "take", "said", "refreshed", "health", "watch", "watch-marks", "light"))
+    ap.add_argument("command", choices=("run", "add", "answers", "list", "open", "projects", "tasks", "uni", "uni-show", "asks", "alive", "take", "said", "refreshed", "health", "watch", "watch-marks", "light", "built", "work", "allow", "disallow"))
     ap.add_argument("project", nargs="?", default="")
     ap.add_argument("--after", type=int, default=0)
     ap.add_argument("--wait", type=float, default=0)
@@ -544,7 +617,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--host", choices=tuple(entry.HOSTS))
     ap.add_argument("--presence", choices=("yes", "no"))
     a = ap.parse_args(argv)
-    need = {"alive": ("host", "presence"), "take": ("id", "host"), "said": ("id",), "refreshed": ("id",), "health": ("host",)}.get(a.command, ())
+    need = {"alive": ("host", "presence"), "take": ("id", "host"), "said": ("id",), "refreshed": ("id",), "health": ("host",), "allow": ("id",), "disallow": ("id",)}.get(a.command, ())
     if missing := [f"--{name}" for name in need if getattr(a, name) is None]:
         ap.error(f"{a.command}: бракує {', '.join(missing)}")
     for stream in (sys.stdin, sys.stdout, sys.stderr):
@@ -586,6 +659,14 @@ def main(argv: list[str] | None = None) -> int:
         if problem := adapter.put_tasks(db, json.load(sys.stdin)):
             print(problem, file=sys.stderr)
             return 1
+    elif a.command in ("built", "work"):
+        if problem := (put_built if a.command == "built" else put_work)(db, json.load(sys.stdin)):
+            print(problem, file=sys.stderr)
+            return 1
+    elif a.command in ("allow", "disallow"):  # presence дозволяє старт задачі
+        said = allow_task(db, a.id, "presence" if a.command == "allow" else "")
+        print(said)
+        return int(said.startswith("❓"))
     elif a.command == "uni":
         import adapter  # тут, бо він сам бере board
 

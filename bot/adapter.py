@@ -67,14 +67,36 @@ def content(db: sqlite3.Connection, today: dt.date) -> dict:
         card.update(_closed(c))
         if c["kind"] == board.TASK:
             card["form"] = "task"
+            if c["state"] not in CLOSED:
+                card["says"] = "" if c["allow"] else "без дозволу на старт"
+                if c["edited"]:
+                    card["part"] += " · змінено " + board.day(c["edited"][:10])
         if (first := min(chains[n])) in records:
             card["record"] = records[first]["id"]
         cards.append(card)
+    done_cards, done_records = _work(db, {d["name"].casefold(): d["key"] for d in dirs})
     kept = dict(db.execute("SELECT k, v FROM kv WHERE k IN ('uni', 'uni_show')").fetchall())
     areas, topics = uni.shown(json.loads(kept["uni"]), json.loads(kept.get("uni_show", "[]"))) if "uni" in kept else ([], [])
-    return {"dirs": dirs + areas, "people": [], "cards": cards + topics + _big(files, live, dirs), "records": list(records.values()), "inbox": None,
+    return {"dirs": dirs + areas, "people": [], "cards": cards + topics + _big(files, live, dirs) + done_cards, "records": list(records.values()) + done_records, "inbox": None,
             "links": [{"a": str(a), "b": str(b), "t": "d"} for a, before in (waits | _decor(db, live, waits)).items()
                       for b in before]}
+
+
+def _work(db: sqlite3.Connection, area: dict[str, str]) -> tuple[list[dict], list[dict]]:
+    """Зроблене за день по проєкту: одна станція в архіві (board.py work). Кліки власника тут ні до чого."""
+    row = db.execute("SELECT v FROM kv WHERE k='work'").fetchone()
+    cards, records = [], []
+    for day, project, done in json.loads(row["v"]) if row else []:
+        if project.casefold() not in area:
+            continue
+        n = hashlib.sha1(f"{day}/{project.casefold()}".encode("utf-8")).hexdigest()[:10]
+        title = f"Зроблено: {len(done)}"
+        text = "\n".join(f"- {x}" for x in done)
+        cards.append({"id": "d" + n, "code": "✓", "dir": area[project.casefold()], "title": title, "status": "done",
+                      "part": "зроблене за день", "text": text, "reports": [], "record": "w" + n,
+                      "when": f"{day}T12:00:00+00:00", "by": "ses", "said": _line(done[0])})
+        records.append({"id": "w" + n, "dir": area[project.casefold()], "title": f"{title} · {board.day(day)}", "text": text})
+    return cards, records
 
 
 TASK_FIELDS = {"project": 80, "key": 40, "title": 200, "state": 300, "how": 1500, "path": 500}
@@ -250,8 +272,10 @@ def buttons(card: sqlite3.Row) -> list[dict]:
     if card["state"] in CLOSED:
         return back
     back = [{"text": "Вже виконано", "say": "вже"}, *back]  # зроблено, а картка висить: сесія не записала
-    if card["kind"] == board.TASK:  # власна задача: її роблять сесії, тут лише прибрати чи закрити самому
-        return [{"text": "Зроблено", "say": "готово"}, {"text": "Не треба", "say": "відмова"}, *back]
+    if card["kind"] == board.TASK:  # власна задача: її роблять сесії; тут дозвіл, правка тексту, прибрати чи закрити
+        allow = {"text": "Забрати дозвіл", "act": "disallow"} if card["allow"] else {"text": "Дозволити старт", "act": "allow"}
+        return [allow, {"text": "Зберегти текст", "act": "edit", "ask": "текст задачі", "value": card["text"]},
+                {"text": "Зроблено", "say": "готово"}, {"text": "Не треба", "say": "відмова"}, *back]
     if options := json.loads(card["options"] or "[]"):
         out = [{"text": f"{i}) {o}", "say": str(i)} for i, o in enumerate(options, 1)]
     elif card["kind"] == "питання":

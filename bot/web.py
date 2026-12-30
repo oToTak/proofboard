@@ -39,14 +39,14 @@ def answer(db, data: dict, today: dt.date) -> str:
         return board.answer_line(db, int(n), action, today)
 
 
-def task(db, project: str, text: str) -> str:
+def task(db, project: str, text: str, allow: str = "") -> str:
     """Задача з поля на сторінці в проєкт зі списку."""
     text = board.lines(text)[:4000]
     if project not in board.projects(db):
         return "❓ Нема такого проєкту: вибери зі списку."
     if not text:
         return "❓ Напиши саму задачу."
-    n = board.add_task(db, project, text)
+    n = board.add_task(db, project, text, "автор" if allow else "")
     entry.ask(db, board.TASK, project)  # збиралка чекає на запити, тож дізнається про задачу одразу
     return f"✅ Записав: №{n} у «{project}»."
 
@@ -62,7 +62,7 @@ def shown(db) -> dict:
     # "collector": збиралка хоч раз озивалась, тож є кому виконати «Оновити»
     return {**adapter.page(db, dt.date.today()), "projects": board.projects(db),
             "collector": bool(entry.hosts(db)), "refreshed": entry.last_refresh(db),
-            "health": entry.last_health(db), "watch": watch.listing(db), "presence": entry.status(db), "missed": board.missed(db),
+            "health": entry.last_health(db), "watch": watch.listing(db), "presence": entry.status(db), "missed": board.missed(db), "built": board.built(db),
             "light": entry.last_light(db)}
 
 
@@ -138,7 +138,11 @@ def handler(home: Path):
                 elif data.get("a") == "watch":
                     said = watch.mark(db, data.get("id", ""), data.get("mark", ""), data.get("own", ""))
                 elif data.get("a") == "task":
-                    said = task(db, data.get("id", ""), data.get("own", ""))
+                    said = task(db, data.get("id", ""), data.get("own", ""), data.get("allow", ""))
+                elif data.get("a") == "edit" and data.get("id", "").isdigit():
+                    said = board.edit_task(db, int(data["id"]), data.get("own", ""))
+                elif data.get("a") in ("allow", "disallow") and data.get("id", "").isdigit():
+                    said = board.allow_task(db, int(data["id"]), "автор" if data["a"] == "allow" else "")
                 elif data.get("a") == "launch":
                     said = launch(db, data.get("id", ""), data.get("own", ""))
                 else:

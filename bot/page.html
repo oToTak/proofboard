@@ -27,6 +27,9 @@ border-radius:12px;background:#22272c;color:#fff;font-size:16px;line-height:1.35
 #task .send{width:100%;margin-top:10px;padding:12px;border-radius:12px;background:#14171a;color:#fff;font-size:17px;font-weight:600}
 #task .send:disabled{opacity:.45}
 #task p{margin:8px 0 0;color:#b3261e;font-weight:600}
+#task label{display:flex;gap:10px;align-items:center;margin-top:10px;font-size:16px}
+#task label[hidden]{display:none}
+#task label input{width:22px;height:22px}
 </style>
 <script src="map.js" defer></script>
 <script src="board.js" defer></script>
@@ -37,6 +40,7 @@ border-radius:12px;background:#22272c;color:#fff;font-size:16px;line-height:1.35
   <header><span></span><button type="button" class="shut" title="Закрити">×</button></header>
   <div class="chips"></div>
   <textarea></textarea>
+  <label><input type="checkbox" id="allow"> Дозвіл на старт виконання</label>
   <p hidden></p>
   <button type="button" class="send">Додати</button>
 </dialog>
@@ -81,6 +85,8 @@ function askTask(name = "", what = "task") {
   dialog.querySelector("header span").textContent = dialog.ariaLabel = DEEDS[deed].head;
   idea.placeholder = DEEDS[deed].hint;
   chips.hidden = deed === "launch";
+  dialog.querySelector("label").hidden = deed !== "task";
+  dialog.querySelector("#allow").checked = false;
   chips.replaceChildren(...page.projects.map(project => {
     const b = document.createElement("button");
     b.type = "button"; b.textContent = project; b.onclick = () => choose(project);
@@ -102,7 +108,8 @@ idea.onkeydown = e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) sendT
 sendTask.onclick = async () => {
   if (sendTask.disabled) return;
   sendTask.disabled = true;
-  const failed = await send(target, deed, idea.value);
+  const allowed = deed === "task" && dialog.querySelector("#allow").checked;
+  const failed = await send(target, deed, idea.value, allowed ? {allow: "1"} : {});
   wrong.textContent = failed || ""; wrong.hidden = !failed;
   if (!failed) { localStorage.removeItem(draft()); idea.value = ""; dialog.close(); }
   ready();
@@ -149,8 +156,29 @@ function stateAreas(next, area, card) {
     }
   }
   const bad = g => g.list.some(i => i.shown === "bad") ? 0 : 1, rank = i => i.shown === "bad" ? 0 : i.note ? 1 : 2;
+  // «як це побудовано»: проєкт з описом має картку, навіть коли в нього нема жодної служби
+  const built = new Map();
+  for (const b of next.built || []) {
+    const key = "s-p-" + hash(b.project), own = town.get(b.project.toLowerCase());
+    if (!built.has(key)) built.set(key, []);
+    built.get(key).push(b);
+    if (!groups.has(key)) groups.set(key, {key, project: b.project, list: [], name: b.project,
+      color: own && own.color || "#5b6670", mark: own && own.mark || b.project.slice(0, 2), twin: Boolean(own)});
+  }
   for (const g of [...groups.values()].sort((a, b) => !a.project - !b.project || bad(a) - bad(b) || b.list.length - a.list.length)) {
     area(g.key, "state", g.name, g.color, g.mark, g.twin);
+    if (g.project) {  // усе про процеси проєкту на одній картці
+      const docs = built.get(g.key) || [], wrong = g.list.filter(i => i.shown === "bad");
+      const line = i => "- **" + i.name + "** (" + i.machine + "): " + (i.shown === "bad" ? "не гаразд" : i.shown === "ok" ? "працює" : i.silent ? "давно не звітував" : "вимкнено")
+        + (i.note ? " · " + i.note : "") + (i.last ? " · востаннє " + when(i.last) : "");
+      card(g.key + "-all", g.key, {title: wrong.length ? "Не гаразд: " + wrong.map(i => i.name).join(", ") : "Активні процеси",
+        code: wrong.length ? "▲" : String(g.list.length || docs.length), status: wrong.length ? "open" : "done",
+        tone: wrong.length ? "bad" : "", part: "активні процеси",
+        says: wrong.length ? "не гаразд" : g.list.length ? "працює" : "опис",
+        text: [[...g.list].sort((a, b) => rank(a) - rank(b)).map(line).join("\n"),
+               ...docs.map(d => "## " + d.name + "\n```\n" + d.text.replace(/^```/gm, "~~~") + "\n```")].filter(Boolean).join("\n\n")});
+      continue;
+    }
     for (const i of g.list.sort((a, b) => rank(a) - rank(b)))
       card("s-" + i.host + "-" + hash(i.name), g.key, {
         title: i.note && (i.shown === "bad" || i.note.length <= 34) ? i.name + " · " + i.note : i.name,
@@ -222,7 +250,9 @@ function show(next) {
     zones: {files: "Архів", town: "Проєкти", state: "Стан", apart: "Універ", watch: "Дивитись"},
     texts: {stopSkip: "Занести в картки: ", states: {open: "ще чекає", now: "можна зараз", done: "закрито"}, task: "задача для сесій", nowMore: "", reports: "Відповіді", noReport: "Відповіді нема.",
       history: n => "Закриті картки: " + n},
-    actions: card => extra[card.id] || (page.buttons[card.id] || []).map(b => ({text: b.text, ask: b.ask, run: own => send(card.id, b.say, own)})),
+    // act: не відповідь на картку, а дія з нею (правка тексту задачі, дозвіл на старт)
+    actions: card => extra[card.id] || (page.buttons[card.id] || []).map(b => ({text: b.text, ask: b.ask, value: b.value,
+      run: own => b.act ? send(card.id, b.act, own) : send(card.id, b.say, own)})),
     add: [{sign: "+", title: "Задача в цей проєкт", run: d => askTask(d.name)},
           {sign: "▶\ufe0e", title: "Запустити оркестратора проєкту", run: d => askTask(d.name, "launch")}]
       .map(x => ({...x, has: d => !d.apart && page.projects.includes(d.name)})),
@@ -267,7 +297,7 @@ async function send(id, say, own = "", extra = {}) {
   if (!got.ok) return got.said;
   if (got.ask) ticket = got.ask;
   show(got.page);
-  if (say !== "watch") note(got.said, ["назад", "task", "launch"].includes(say) ? null : id);  // id порожній: кнопка входу, скасовувати нема чого
+  if (say !== "watch") note(got.said, ["назад", "task", "launch", "edit", "allow", "disallow"].includes(say) ? null : id);  // id порожній: кнопка входу, скасовувати нема чого
 }
 async function load() {
   try {
