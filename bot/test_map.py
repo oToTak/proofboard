@@ -393,7 +393,8 @@ class Door(unittest.TestCase):
         self.assertEqual([b["act"] for b in got["page"]["buttons"]["2"] if "act" in b], ["allow", "edit"])
         # сесії проєкту вона видна зі своїм ключем, власнику окремо від того, що чекає на нього
         self.assertEqual(board.unclosed(db, "порожній"),
-                         [{"id": 2, "project": "порожній", "key": "задача-2", "kind": "задача", "text": " ".join(long.split()), "state": "open"}])
+                         [{"id": 2, "project": "порожній", "key": "задача-2", "kind": "задача", "text": " ".join(long.split()), "state": "open",
+                           "allow": "", "edited": "", "was": ""}])
         said = board.listing(db, TODAY)
         self.assertLess(said.index("Чекає на тебе"), said.index("Твої задачі сесіям (1)"))
         self.assertNotIn("зроби", said.split("Твої задачі")[0])

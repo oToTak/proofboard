@@ -246,9 +246,11 @@ def put_projects(db: sqlite3.Connection, names) -> str:
 
 def unclosed(db: sqlite3.Connection, project: str = "") -> list[dict]:
     """Щоб сесія знала свої ключі й не заводила ту саму дію вдруге."""
-    rows = db.execute("SELECT id, project, key, kind, text, state FROM cards"
+    rows = db.execute("SELECT id, project, key, kind, text, state, allow, edited, was FROM cards"
                       " WHERE state NOT IN ('done', 'refused', 'removed') ORDER BY id")
-    return [{**dict(r), "text": clean(r["text"])} for r in rows
+    # дозвіл і правка бувають лише в задачі: іншим карткам ці поля не потрібні
+    return [{**{k: v for k, v in dict(r).items() if k not in ("allow", "edited", "was") or r["kind"] == TASK},
+             "text": clean(r["text"])} for r in rows
             if not project or r["project"].casefold() == project.casefold()]
 
 
